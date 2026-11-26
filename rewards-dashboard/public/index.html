@@ -3,120 +3,156 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#ffffff" />
-    <meta name="mobile-web-app-capable" content="yes">
-    <link rel="manifest" href="/manifest.json">
-    <link rel="icon" href="/icon.png" type="image/png">
-    <link rel="apple-touch-icon" href="/icon.png">
-    <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+    <meta name="theme-color" content="#0d1117" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css"
+    />
     <title>Microsoft Rewards Dashboard</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to main content</a>
 
-    <header class="topbar">
-      <h1>🏅 Rewards Dashboard</h1>
-      <div class="topbar-right">
-        <p
-          id="statusBadge"
-          class="status-badge status-unknown"
-          role="status"
-          aria-live="polite"
-        >
-          <span class="dot" aria-hidden="true"></span>
-          <span id="statusText">Connecting&hellip;</span>
-        </p>
-        <div class="controls-group">
-          <button
-            type="button"
-            id="modeToggle"
-            class="icon-btn"
-            aria-label="Switch to dark mode"
-            title="Switch to dark mode"
-          >
-            <span id="modeIcon" aria-hidden="true">&#9789;</span>
-          </button>
-          <div class="theme-select-wrapper">
-            <label for="themeSelect" class="visually-hidden">Theme</label>
-            <select id="themeSelect" class="theme-select"></select>
+    <div class="app-shell">
+      <aside class="app-sidebar" aria-label="Primary navigation">
+        <header class="topbar">
+          <div class="brand-lockup">
+            <span class="brand-icon" aria-hidden="true">
+              <i class="ph ph-medal"></i>
+            </span>
+            <h1>Rewards Dashboard</h1>
           </div>
-        </div>
-      </div>
-    </header>
+        </header>
 
-    <nav class="tabbar" aria-label="Dashboard sections">
-      <div class="tabbar-inner" id="tabBar" role="tablist"></div>
-    </nav>
+        <nav class="tabbar" aria-label="Dashboard sections">
+          <div class="tabbar-inner" id="tabBar" role="tablist"></div>
+        </nav>
 
-    <!-- Run controls stay visible on every tab: stopping a bad run shouldn't
-     depend on which section you happen to be looking at. -->
-    <div class="control-strip">
-      <div class="ctl-state">
-        <span id="ctlPill" class="pill pill-idle">Idle</span>
-        <span id="ctlDetail" class="ctl-detail">&ndash;</span>
-      </div>
-      <div class="ctl-actions">
-        <button type="button" id="btnStart" class="btn btn-primary">
-          Start run
-        </button>
-        <button type="button" id="btnStop" class="btn">Stop</button>
-        <button type="button" id="btnRestart" class="btn">Restart</button>
-        <div class="ctl-more">
-          <button
-            type="button"
-            id="btnMore"
-            class="btn btn-icon"
-            aria-haspopup="true"
-            aria-expanded="false"
-            aria-label="More actions"
-            title="More actions"
+        <div class="sidebar-footer">
+          <p
+            id="statusBadge"
+            class="status-badge status-unknown"
+            role="status"
+            aria-live="polite"
           >
-            &#8942;
-          </button>
-          <div class="ctl-menu" id="ctlMenu" hidden>
+            <span class="dot" aria-hidden="true"></span>
+            <span id="statusText">Connecting&hellip;</span>
+          </p>
+
+          <div class="controls-group">
+            <div class="theme-select-wrapper">
+              <label for="themeSelect" class="visually-hidden">Theme</label>
+              <select id="themeSelect" class="theme-select"></select>
+            </div>
             <button
               type="button"
-              id="btnForceStop"
-              class="ctl-menu-item danger"
+              id="modeToggle"
+              class="icon-btn"
+              aria-label="Switch to dark mode"
+              title="Switch to dark mode"
             >
-              Force stop (SIGKILL)
-            </button>
-            <button type="button" id="btnShutdown" class="ctl-menu-item danger">
-              Shut down control API
+              <span id="modeIcon" aria-hidden="true">
+                <i class="ph ph-moon"></i>
+              </span>
             </button>
           </div>
+
+          <footer class="foot">
+            <span id="footerVersion"></span>
+            <span id="footerScriptVersion"></span>
+            <span class="foot-status-line">
+              <span id="footerStatus">Connecting&hellip;</span>
+            </span>
+          </footer>
         </div>
+      </aside>
+
+      <div class="app-workspace">
+        <!-- Run controls stay visible on every tab: stopping a bad run shouldn't
+             depend on which section you happen to be looking at. -->
+        <div class="control-strip">
+          <div class="ctl-state">
+            <span id="ctlPill" class="pill pill-idle">Idle</span>
+            <span id="ctlDetail" class="ctl-detail">&ndash;</span>
+          </div>
+          <div class="ctl-actions">
+            <button type="button" id="btnStart" class="btn btn-primary">
+              <i class="ph ph-play" aria-hidden="true"></i>
+              <span>Start run</span>
+            </button>
+            <button type="button" id="btnStop" class="btn">
+              <i class="ph ph-stop" aria-hidden="true"></i>
+              <span>Stop</span>
+            </button>
+            <button type="button" id="btnRestart" class="btn">
+              <i class="ph ph-arrows-clockwise" aria-hidden="true"></i>
+              <span>Restart</span>
+            </button>
+            <span class="ctl-sep" aria-hidden="true"></span>
+            <div class="ctl-more">
+              <button
+                type="button"
+                id="btnMore"
+                class="btn btn-icon ctl-danger-trigger"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-label="More actions"
+                title="Danger actions"
+              >
+                <i class="ph ph-dots-three-vertical" aria-hidden="true"></i>
+              </button>
+              <div class="ctl-menu" id="ctlMenu" hidden>
+                <div class="ctl-menu-label">Danger zone</div>
+                <button
+                  type="button"
+                  id="btnForceStop"
+                  class="ctl-menu-item danger"
+                >
+                  <i class="ph ph-skull" aria-hidden="true"></i>
+                  <span>Force stop (SIGKILL)</span>
+                </button>
+                <button
+                  type="button"
+                  id="btnShutdown"
+                  class="ctl-menu-item danger"
+                >
+                  <i class="ph ph-power" aria-hidden="true"></i>
+                  <span>Shut down control API</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <main id="main">
+          <section
+            id="loginCodesSection"
+            class="login-codes-section"
+            hidden
+            aria-labelledby="login-codes-heading"
+          >
+            <h2 id="login-codes-heading">
+              <i class="ph ph-key" aria-hidden="true"></i>
+              <span>Login approval needed</span>
+            </h2>
+            <div id="loginCodesList" class="login-codes-list"></div>
+          </section>
+          <div
+            id="loginCodesAnnounce"
+            class="visually-hidden"
+            aria-live="assertive"
+            aria-atomic="true"
+          ></div>
+
+          <div id="tabPanels"></div>
+        </main>
       </div>
     </div>
-
-    <main id="main">
-      <section
-        id="loginCodesSection"
-        class="login-codes-section"
-        hidden
-        aria-labelledby="login-codes-heading"
-      >
-        <h2 id="login-codes-heading">&#128273; Login approval needed</h2>
-        <div id="loginCodesList" class="login-codes-list"></div>
-      </section>
-      <div
-        id="loginCodesAnnounce"
-        class="visually-hidden"
-        aria-live="assertive"
-        aria-atomic="true"
-      ></div>
-
-      <div id="tabPanels"></div>
-    </main>
-
-    <footer class="foot">
-        <span id="footerVersion"></span>
-        <span class="foot-separator">•</span>
-        <span id="footerScriptVersion"></span>
-        <span class="foot-separator">•</span>
-        <span id="footerStatus">Connecting…</span>
-    </footer>
 
     <script src="/version.js"></script>
     <script type="module" src="/app.js"></script>

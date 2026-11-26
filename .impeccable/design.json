@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-25T10:44:00+07:00",
+  "title": "Design System: Rewards Dashboard",
+  "extensions": {
+    "colorMeta": {
+      "graphite-canvas": {
+        "role": "neutral",
+        "displayName": "Graphite Canvas",
+        "canonical": "#0d1117",
+        "tonalRamp": ["#05070a", "#0d1117", "#161b22", "#21262d", "#30363d", "#6e7681", "#b1bac4", "#f0f6fc"]
+      },
+      "signal-blue": {
+        "role": "primary",
+        "displayName": "Signal Blue",
+        "canonical": "#1f6feb",
+        "tonalRamp": ["#0c2d6b", "#1158c7", "#1f6feb", "#388bfd", "#58a6ff", "#79c0ff", "#a5d6ff", "#ddf4ff"]
+      },
+      "signal-green": {
+        "role": "semantic",
+        "displayName": "Signal Green",
+        "canonical": "#3fb950",
+        "tonalRamp": ["#033a16", "#196c2e", "#2ea043", "#3fb950", "#56d364", "#7ee787", "#aff5b4", "#dafbe1"]
+      },
+      "signal-amber": {
+        "role": "semantic",
+        "displayName": "Signal Amber",
+        "canonical": "#d29922",
+        "tonalRamp": ["#4d2d00", "#845306", "#9e6a03", "#bb8009", "#d29922", "#e3b341", "#f2cc60", "#fff8c5"]
+      },
+      "signal-red": {
+        "role": "semantic",
+        "displayName": "Signal Red",
+        "canonical": "#f85149",
+        "tonalRamp": ["#67060c", "#8e1519", "#b62324", "#da3633", "#f85149", "#ff7b72", "#ffa198", "#ffebe9"]
+      }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "Brand lockup and primary view titles." },
+      "label": { "displayName": "Small-Caps Label", "purpose": "Panel headers, table headers, and KPI labels." },
+      "metric": { "displayName": "Tabular Metric", "purpose": "Live point balances, deltas, and counts." },
+      "body": { "displayName": "Body", "purpose": "Standard UI copy, form controls, and notices." }
+    },
+    "shadows": [
+      { "name": "raised-overlay", "value": "0 8px 24px rgba(1, 4, 9, 0.36)", "purpose": "Floating dropdown menus and toast notifications only." }
+    ],
+    "motion": [
+      { "name": "ease-console", "value": "cubic-bezier(0.2, 0, 0, 1)", "purpose": "Fast 140-180ms hover, focus, and state transitions." }
+    ],
+    "breakpoints": [
+      { "name": "tablet", "value": "1200px" },
+      { "name": "stack", "value": "900px" },
+      { "name": "compact", "value": "600px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Triggers the main operational action (e.g., Start run).",
+      "html": "<button class=\"ds-btn-primary\">Start run</button>",
+      "css": ".ds-btn-primary { height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--accent, #1f6feb); background: var(--accent, #1f6feb); color: #ffffff; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 140ms cubic-bezier(0.2,0,0,1); } .ds-btn-primary:hover { background: var(--accent-hover, #388bfd); }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Routine operational controls such as Stop, Restart, and Trend.",
+      "html": "<button class=\"ds-btn-secondary\">Restart</button>",
+      "css": ".ds-btn-secondary { height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--border, #30363d); background: var(--surface-alt, #1c2128); color: var(--text, #e6edf3); font-size: 13px; font-weight: 500; cursor: pointer; transition: background 140ms, border-color 140ms; } .ds-btn-secondary:hover { background: var(--hover, #21262d); border-color: var(--border-strong, #484f58); }"
+    },
+    {
+      "name": "Isolated Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive actions separated by a hairline divider from routine controls.",
+      "html": "<button class=\"ds-btn-danger\">Clear sessions</button>",
+      "css": ".ds-btn-danger { height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid rgba(248,81,73,0.4); background: transparent; color: var(--negative, #f85149); font-size: 13px; font-weight: 500; cursor: pointer; transition: background 140ms, color 140ms; } .ds-btn-danger:hover { background: var(--negative, #f85149); color: #ffffff; }"
+    },
+    {
+      "name": "Status Pill",
+      "kind": "chip",
+      "description": "Compact monospaced operational status badge.",
+      "html": "<span class=\"ds-pill-success\">SUCCESS</span>",
+      "css": ".ds-pill-success { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(63,185,80,0.4); background: rgba(63,185,80,0.14); color: var(--positive, #3fb950); font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }"
+    },
+    {
+      "name": "Sidebar Navigation Item",
+      "kind": "nav",
+      "description": "Full-border active state tab in the 248px left rail.",
+      "html": "<button class=\"ds-nav-item ds-nav-active\">Overview</button>",
+      "css": ".ds-nav-item { width: 100%; text-align: left; padding: 8px 10px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text-muted, #8b949e); font-size: 14px; font-weight: 500; cursor: pointer; } .ds-nav-active { background: var(--surface-alt, #1c2128); border-color: var(--border, #30363d); color: var(--text, #e6edf3); font-weight: 600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Graphite Hairline Console",
+    "overview": "Rewards Dashboard is a dark-first operational console modeled on precision developer workspaces like GitHub. Surfaces are layered strictly through tonal steps and crisp 1px hairline seams rather than drop shadows or nested cards, keeping multi-account point balances, daily accumulation heatmaps, live SSE logs, and run controls effortless to scan on a desktop monitor.",
+    "keyCharacteristics": [
+      "Persistent 248px left navigation rail paired with a sticky 54px run-control command bar",
+      "Zero nested cards: hairline-divided KPI ledger strips and ruled account rows",
+      "Tabular monospace numerals (tabular-nums) for every balance, delta, duration, and log timestamp",
+      "Deliberate spatial + hairline isolation for destructive controls (Force stop, Shut down API)"
+    ],
+    "rules": [
+      { "name": "The State-Only Accent Rule", "body": "Saturated hues appear strictly on primary actions, active selections, data series, and live status indicators—never as decorative chrome.", "section": "colors" },
+      { "name": "The Tabular Numerals Rule", "body": "Every changing numeric readout uses font-variant-numeric: tabular-nums so live SSE updates never cause horizontal jitter.", "section": "typography" },
+      { "name": "The Hairline Seam Rule", "body": "Adjacent sibling metrics and rows share 1px hairline dividers instead of floating as separate shadowed boxes.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do derive all component colors from the theme CSS variables so all 14 themes in Dark and Light mode work seamlessly.",
+      "Do keep destructive actions visually isolated from routine controls.",
+      "Do use Phosphor icons consistently across navigation, controls, and status indicators."
+    ],
+    "donts": [
+      "Don't add drop shadows to resting panels or nest cards inside cards.",
+      "Don't place one-sided accent bars on rounded containers; use full 1px borders or subtle surface fills.",
+      "Don't use auto-scrolling marquees or decorative animations that compete with live operational telemetry."
+    ]
+  }
+}

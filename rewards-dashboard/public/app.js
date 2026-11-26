@@ -93,7 +93,10 @@ const findTheme = (id) => themes.find((t) => t.id === id) || themes[0] || null;
 
 function setMode(mode, persist) {
   currentMode = mode;
-  els.modeIcon.textContent = mode === "dark" ? "\u2600" : "\u263D";
+  els.modeIcon.innerHTML =
+    mode === "dark"
+      ? '<i class="ph ph-sun" aria-hidden="true"></i>'
+      : '<i class="ph ph-moon" aria-hidden="true"></i>';
   const label =
     mode === "dark" ? "Switch to light mode" : "Switch to dark mode";
   els.modeToggle.setAttribute("aria-label", label);
@@ -140,10 +143,20 @@ function initTheme() {
 
 // tabs
 
+const TAB_ICONS = {
+  overview: "ph-squares-four",
+  accounts: "ph-users",
+  logs: "ph-terminal-window",
+  runs: "ph-chart-bar",
+  schedule: "ph-clock",
+  config: "ph-sliders-horizontal",
+  diagnostics: "ph-first-aid-kit",
+};
+
 function initTabs() {
   els.tabBar.innerHTML = VIEWS.map(
     (v) => `<button type="button" role="tab" class="tab" id="tab-btn-${v.id}"
-                 aria-controls="tab-panel-${v.id}" aria-selected="false" data-tab="${v.id}">${U.escapeHtml(v.label)}</button>`,
+                 aria-controls="tab-panel-${v.id}" aria-selected="false" data-tab="${v.id}"><i class="ph ${TAB_ICONS[v.id] || "ph-dot"}" aria-hidden="true"></i><span>${U.escapeHtml(v.label)}</span></button>`,
   ).join("");
 
   els.tabPanels.innerHTML = VIEWS.map(

@@ -19,17 +19,20 @@ const launching = new Set();
 
 const NUMERIC = /^[+\-\u2013]?[\d,.]*$/;
 
-function statCard(id, value, unit, label, iconClass = "stat-icon-check", icon = "\u2713") {
+function statCard(id, value, unit, label, iconClass = "stat-icon-check", icon = "ph-check-circle") {
   const small = NUMERIC.test(String(value).trim()) ? "" : " stat-value-sm";
+  const iconHtml = icon.startsWith("ph-")
+    ? `<i class="ph ${icon}" aria-hidden="true"></i>`
+    : U.escapeHtml(icon);
   return `
         <div class="stat-card">
+            <div class="stat-title-row">
+                <span class="${iconClass}" aria-hidden="true">${iconHtml}</span>
+                <span class="stat-label">${U.escapeHtml(label)}</span>
+            </div>
             <div class="stat-block-chip${small ? " chip-sm-wrap" : ""}">
                 <span class="stat-num-val${small}" id="${id}">${value}</span>
-                <span class="stat-block-unit">${U.escapeHtml(unit)}</span>
-            </div>
-            <div class="stat-title-row">
-                <span class="${iconClass}" aria-hidden="true">${icon}</span>
-                <span class="stat-label">${U.escapeHtml(label)}</span>
+                ${unit ? `<span class="stat-block-unit">${U.escapeHtml(unit)}</span>` : ""}
             </div>
         </div>`;
 }
@@ -150,7 +153,7 @@ function renderStats(root, status) {
       anyRunning ? "" : "timestamp",
       "Last run",
       anyRunning ? "stat-icon-running" : "stat-icon-check",
-      anyRunning ? "\u25CF" : "\u2713",
+      anyRunning ? "ph-circle-notch" : "ph-check-circle",
     ),
     statCard(
       "statErrors",
@@ -158,7 +161,7 @@ function renderStats(root, status) {
       "errors",
       "Accounts in error",
       errorCount > 0 ? "stat-icon-alert icon-alert-active" : "stat-icon-check",
-      errorCount > 0 ? "!" : "\u2713",
+      errorCount > 0 ? "ph-warning-circle" : "ph-check-circle",
     ),
     statCard(
       "statSchedule",
@@ -166,7 +169,7 @@ function renderStats(root, status) {
       sched.timezone || "UTC",
       sched.both ? "Schedule (2 active)" : "Schedule",
       sched.both ? "stat-icon-alert icon-alert-active" : sched.enabled ? "stat-icon-check" : "stat-icon-idle",
-      sched.both ? "!" : sched.enabled ? "\u2713" : "\u2013",
+      sched.both ? "ph-warning-circle" : sched.enabled ? "ph-check-circle" : "ph-minus-circle",
     ),
   ].join("");
 }
@@ -277,7 +280,7 @@ function renderAccountRows(root) {
         displayStatus === "running"
           ? `<span class="hero-sub-running">Running\u2026 ${U.escapeHtml(U.fmtRelativeDetailed(a.lastStartAt))}</span>`
           : `Last Run: ${U.escapeHtml(U.fmtRelative(a.lastEndAt || a.lastStartAt))}${
-              dur ? ` \u00b7 <span title="Last run duration">⏱ ${U.escapeHtml(dur)}</span>` : ""
+              dur ? ` \u00b7 <span class="hero-inline-meta" title="Last run duration"><i class="ph ph-clock" aria-hidden="true"></i> ${U.escapeHtml(dur)}</span>` : ""
             }${gainHtml}`;
 
       return `<div class="hero-row">
@@ -296,7 +299,7 @@ function renderAccountRows(root) {
                         <span class="hero-acc-today">
                             ${U.statusPill(badgeStatus)}
                             <span>${U.escapeHtml(todayText)}</span>
-                            ${a.streakCounter != null ? `<span> \u00b7 🔥\u202f${U.fmtNumber(a.streakCounter)}</span>` : ""}
+                            ${a.streakCounter != null ? `<span class="hero-inline-meta"> \u00b7 <i class="ph ph-flame" aria-hidden="true"></i> ${U.fmtNumber(a.streakCounter)}</span>` : ""}
                         </span>
                     </div>
                     <div class="hero-acc-sub">${sub}</div>
