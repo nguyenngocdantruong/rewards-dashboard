@@ -10,6 +10,21 @@ export function escapeAttr(str) {
   return escapeHtml(str).replace(/"/g, "&quot;");
 }
 
+export function maskEmail(email, visibleChars = 3) {
+  if (email == null) return "";
+  const str = String(email).trim();
+  const at = str.lastIndexOf("@");
+  if (at === -1) {
+    return str.length <= visibleChars
+      ? str
+      : str.slice(0, visibleChars) + "*".repeat(str.length - visibleChars);
+  }
+  const local = str.slice(0, at);
+  const domain = str.slice(at);
+  if (local.length <= visibleChars) return `${local}${domain}`;
+  return `${local.slice(0, visibleChars)}${"*".repeat(local.length - visibleChars)}${domain}`;
+}
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) =>
   Array.from(root.querySelectorAll(sel));

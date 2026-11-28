@@ -93,7 +93,7 @@ function pendingDelayLabel(pendingDelay) {
   const remaining = Math.round(pendingDelay.seconds - elapsedSec);
   if (remaining <= 0) return null;
   const who = pendingDelay.nextEmail
-    ? ` (${pendingDelay.nextEmail.split("@")[0]})`
+    ? ` (${U.maskEmail(pendingDelay.nextEmail)})`
     : "";
   return `next account in ~${remaining}s${who}`;
 }
@@ -113,7 +113,7 @@ async function runAccount(account) {
   try {
     await context.api.control("start", { accountIndex: account.index });
     context.toast(
-      `Started ACCOUNT_${account.index} only (${account.email}).`,
+      `Started ACCOUNT_${account.index} only (${U.maskEmail(account.email)}).`,
       "success",
     );
     context.invalidate();
@@ -292,7 +292,7 @@ function renderAccountRows(root) {
                 </div>
                 <div class="hero-acc-info">
                     <div class="hero-acc-name">
-                        ${MASK_EMAILS ? `ACCOUNT_${a.index}` : U.escapeHtml(a.email)}
+                        ${MASK_EMAILS ? `ACCOUNT_${a.index}` : U.escapeHtml(U.maskEmail(a.email))}
                         ${a.configured ? "" : ' <span class="tag-mini">unconfigured</span>'}
                     </div>
                     <div class="hero-acc-meta">
@@ -363,7 +363,7 @@ function renderTrend() {
   if (!selected) return;
 
   const history = (accountsPayload?.histories || {})[selected] || [];
-  U.$("#ovwTrendName", rootEl).textContent = selected;
+  U.$("#ovwTrendName", rootEl).textContent = U.maskEmail(selected);
 
   lineChart(
     U.$("#ovwTrendChart", rootEl),
