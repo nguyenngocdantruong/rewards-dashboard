@@ -87,10 +87,11 @@ Rewards Dashboard is a dark-first operational console modeled on precision devel
 All 14 built-in themes (Default, Nord, Dracula, Catppuccin, Gruvbox, Tokyo Night, and more) in both Dark and Light modes drive the exact same semantic CSS custom properties (`--canvas`, `--surface`, `--surface-alt`, `--border`, `--accent`, `--positive`, `--warning`, `--negative`), so the structural grammar stays coherent regardless of palette.
 
 **Key Characteristics:**
-- Persistent 248px left navigation rail paired with a sticky 54px run-control command bar
+- Persistent 248px left navigation rail with eight operational sections, paired with a sticky 54px run-control command bar
 - Zero nested cards: hairline-divided KPI ledger strips and ruled account rows
 - Tabular monospace numerals (`tabular-nums`) for every balance, delta, duration, and log timestamp
 - Deliberate spatial + hairline isolation for destructive controls (`Force stop`, `Shut down API`)
+- Cluster export settings and the central multi-cluster ledger extend the same restrained, theme-aware operations language
 
 ## Colors
 
@@ -157,13 +158,16 @@ Crisp engineered corners: `6px` (`--radius-md`) for panels, buttons, and inputs;
 - **Danger:** Outlined red (`--negative`) isolated behind a 1px vertical separator (`.ctl-sep`) from standard run controls.
 
 ### Navigation Rail
-- Full-height sticky sidebar (`248px`) housing brand header, 7 icon-labeled tabs (`.tab`, active state with `--surface-alt` fill + full 1px `--border` + `--accent` icon), live Control API badge, theme/mode controls, and monospaced version footer.
+- Full-height sticky sidebar (`248px`) housing brand header, eight icon-labeled operational sections, live Control API badge, theme/mode controls, and monospaced version footer. The active section uses `--surface-alt`, a full 1px `--border`, and an `--accent` icon.
 
 ### KPI Ledger Strip
 - Unified 6-column bordered strip separated by 1px hairline seams, showing label + status icon above tabular metric and unit.
 
 ### Accounts Overview Ledger
 - Full-width hairline-divided rows pairing the Timeline/Heatmap visualization on the left with a hairline-separated right panel displaying tabular balance, status pill, daily delta, streak, error quarantine box, and `Run only` / `Trend` triggers.
+
+### Cluster Sync and Central Ledger
+- The cluster sync view uses the shared theme tokens for endpoint, cluster name, and token fields, with distinct **Test connection** and **Save configuration** actions. The central dashboard carries the same hairline and tabular-data language into combined cluster, account, points, run, and task information.
 
 ## Do's and Don'ts
 

@@ -18,6 +18,7 @@ import runs from "./views/runs.js";
 import schedule from "./views/schedule.js";
 import configView from "./views/config.js";
 import diagnostics from "./views/diagnostics.js";
+import clusterExport from "./views/export.js";
 
 function initVersion() {
   const version = window.APP_VERSION || "Development";
@@ -35,6 +36,7 @@ const VIEWS = [
   schedule,
   configView,
   diagnostics,
+  clusterExport,
 ];
 
 const els = {
@@ -151,6 +153,7 @@ const TAB_ICONS = {
   schedule: "ph-clock",
   config: "ph-sliders-horizontal",
   diagnostics: "ph-first-aid-kit",
+  export: "ph-arrows-left-right",
 };
 
 function initTabs() {

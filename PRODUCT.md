@@ -12,23 +12,25 @@ Self-hosted individual operator running `microsoft-rewards-script` in Docker on 
 
 ## Product Purpose
 
-Companion operations dashboard for `microsoft-rewards-script` driven entirely over HTTP and SSE by the bot's Control API (`API_MODE=true`). It lets the operator monitor account balances, daily accumulation trends, streaks, live run progress, logs, crash history, diagnostics, schedules, and bot configuration, while starting, stopping, restarting, or force-stopping runs from any view.
+Companion operations dashboard for `microsoft-rewards-script` driven over HTTP and SSE by the bot's Control API (`API_MODE=true`). Cluster dashboards monitor and control one bot cluster and can send periodic REST snapshots of accounts, point totals, runs, and task activity to a separately deployed `reward-dashboard-back` service. The central dashboard combines those snapshots across clusters.
 
 ## Positioning
 
-Local-only, zero-npm-dependency Node.js companion app backed by built-in `node:sqlite` and a single fanned-out SSE connection to the bot's Control API, combining live point tallies and urgent 60-second login approval codes with persistent historical tracking that survives bot restarts.
+Self-hosted, zero-npm-dependency Node.js companion app backed by built-in `node:sqlite` and a single fanned-out SSE connection to the bot's Control API. Cluster data persists locally and can be sent to the authenticated REST collector; the central dashboard stores the latest snapshot for each cluster.
 
 ## Operating Context
 
-- Desktop-first, large-screen monitoring workflow (tab kept open continuously during and between scheduled runs).
+- Desktop-first monitoring workflow for cluster operators, with a separate central view for operators responsible for multiple servers.
 - Runs in Docker alongside `microsoft-rewards-script` on the shared `rewards-dashboard_default` network (`CONTROL_API_URL=http://microsoft-rewards-script:3010`), timezone `Asia/Ho_Chi_Minh`, persisting SQLite history in `/data`.
-- Seven operational sections: **Overview**, **Accounts**, **Logs**, **Runs**, **Schedule**, **Config**, and **Diagnostics**, plus a persistent run-control bar (**Start**, **Stop**, **Restart**, **Force stop**, **Shut down API**) and urgent passwordless login code banner.
+- Eight cluster sections: **Overview**, **Accounts**, **Logs**, **Runs**, **Schedule**, **Config**, **Diagnostics**, and **Cluster sync**, plus persistent run controls and the urgent passwordless login code banner.
+- The central receiver and dashboard are separately deployable without the bot or cluster dashboard.
 
 ## Capabilities and Constraints
 
-- Zero functional changes allowed: every API endpoint, SSE event handler, SQLite query, scheduler rule, config PATCH/redaction safeguard, and interactive control must remain intact.
-- Preserve all 7 tabs, Dark/Light mode toggle, and the full 14-theme selector (every theme must map cleanly onto the redesigned layout and component system).
+- Existing Control API endpoints, SSE handlers, scheduler rules, config PATCH/redaction safeguards, and interactive controls remain intact.
+- Preserve the 14-theme selector and add cluster export as a separate dashboard preference.
 - Zero npm runtime dependencies in `rewards-dashboard/`; inline SVG charts (`public/charts.js`) read colors from CSS variables and work offline.
+- `reward-dashboard-back/` uses only Node.js built-ins, a dedicated username/password sign-in page with session cookies for the web dashboard, and Bearer-token auth for REST ingestion.
 - Docker replacement must preserve existing SQLite data, `CONTROL_API_TOKEN`, `TZ=Asia/Ho_Chi_Minh`, and network connectivity to `microsoft-rewards-script`.
 
 ## Evidence on Hand

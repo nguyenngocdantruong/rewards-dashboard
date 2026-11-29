@@ -28,6 +28,61 @@ A companion dashboard for [microsoft-rewards-script](https://github.com/thenetsk
 3. Build and start the container: `docker compose up -d`.
 4. Visit the dash at `http://<host-ip>:8890`.
 
+## Multi-cluster setup (two separate deployments)
+
+The cluster dashboard and central dashboard are separate Docker projects. Put them on the same server or on different servers; only the central server needs to be reachable from the cluster dashboards.
+
+### A. Cluster server — bot dashboard that sends snapshots
+
+`compose.cluster.yaml` runs only the cluster dashboard. The bot's Control API can be in another container/network or on another host. Give the dashboard a network path to `CONTROL_API_URL` and keep `CONTROL_API_TOKEN` equal to the bot's `API_TOKEN`.
+
+```bash
+cp cluster.env.example .env.cluster
+# Edit .env.cluster: set CONTROL_API_URL, CONTROL_API_TOKEN, and dashboard login.
+docker compose --env-file .env.cluster -f compose.cluster.yaml up -d --build
+```
+
+Open **Cluster sync** in the cluster dashboard and enter:
+
+- **Cluster name**: a stable unique name for this server, such as `home-vps`.
+- **Backend endpoint**: `https://rewards.dev8084.io.vn` (or the central server's private URL).
+- **Port**: leave empty for the HTTPS tunnel/default port, or enter the private backend port when using HTTP directly.
+- **Backend API token**: the `AGGREGATOR_API_TOKEN` configured on the central server.
+
+Press **Test connection** before **Save configuration**. A successful save starts an immediate snapshot, followed by updates every 60 seconds. Each snapshot includes the account roster, current and last-run points, point history (up to one year), recent runs, task results, and 30-day activity summaries. The sender retries on its next interval if the central API is unreachable.
+
+### B. Central server — receives and combines clusters
+
+The central project lives in `reward-dashboard-back/` and does not need the bot or the cluster dashboard installed. On that server:
+
+```bash
+cd reward-dashboard-back
+cp .env.example .env
+# Set long random values for all three credentials in .env.
+docker compose up -d --build
+```
+
+The compose file binds the app to `127.0.0.1:18084` on the host and persists received snapshots in a named Docker volume. Set up the Cloudflare Tunnel (or another HTTPS reverse proxy) to forward the hostname to `http://127.0.0.1:18084`. The web dashboard opens a dedicated sign-in page using `DASHBOARD_USERNAME` and `DASHBOARD_PASSWORD`; successful login creates an HttpOnly, Secure, SameSite session cookie that expires after 12 hours, so access the web UI over HTTPS. Cluster POSTs use `AGGREGATOR_API_TOKEN` as a Bearer token.
+
+### REST API
+
+The receiver offers:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/test` | Validate connectivity and the Bearer token before saving a cluster configuration. |
+| `POST` | `/api/ingest` | Receive and replace the latest snapshot for a `clusterName`. Requires the Bearer token. |
+| `POST` | `/api/login` | Validate dashboard username/password and start a browser session. |
+| `POST` | `/api/logout` | End the current browser session. |
+| `GET` | `/api/session` | Return the current browser session status. |
+| `GET` | `/api/dashboard` | Read the combined cluster, account, points, and task data. Requires a browser session. |
+| `GET` | `/api/cluster/{name}` | Read one cluster snapshot. Requires a browser session. |
+| `GET` | `/api/health` | Container health check. |
+
+The central dashboard and its REST receiver store account emails and activity details. Keep the API token private, use HTTPS when sending over the public internet, and set dashboard login credentials before exposing the web UI.
+
+The central sign-in page rate-limits failed attempts and redirects unauthenticated browser visits to `/login`. A container restart clears active sessions; sign in again with the same credentials from `.env`.
+
 > [!WARNING]
 > Both services need to share a Docker network so the dashboard can reach the Control API by container name. 
 > The easiest way to do this is copy the full rewards-dashboard service into your script's compose.yaml. See [sample-stack-compose.yaml](sample-stack-compose.yaml)

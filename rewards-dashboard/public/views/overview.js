@@ -404,7 +404,7 @@ function renderRunHeader(root, status) {
       metaEl,
       `starts in ${U.fmtDuration(sleepSec)} \u00b7 ${U.fmtDuration(sleep.seconds)} delay`,
     );
-    bar.style.width = `${pct}%`;
+    bar.style.transform = `scaleX(${pct / 100})`;
     bar.parentElement.setAttribute("aria-valuenow", String(pct));
     progressBox.classList.remove("idle");
     return;
@@ -445,7 +445,7 @@ function renderRunHeader(root, status) {
       .join(" \u00b7 "),
   );
 
-  bar.style.width = `${pct}%`;
+  bar.style.transform = `scaleX(${pct / 100})`;
   progressWrap.setAttribute("aria-valuenow", String(pct));
     
   if (!active) {

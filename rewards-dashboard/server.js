@@ -17,6 +17,10 @@ const { generateIndexModule, THEMES_DIR } = require("./lib/themeLoader");
 const { PendingLoginCodes } = require("./lib/pendingLoginCodes");
 const { mergeAccounts } = require("./lib/accounts");
 const { ActivityStore } = require("./lib/activityStore");
+const EXPORT_FILE = path.join(
+  process.env.DATA_DIR || path.join(__dirname, "data"),
+  "cluster-export.json",
+);
 
 // confg
 const PORT = Number(process.env.PORT || 8890);
@@ -54,6 +58,71 @@ const activity = new ActivityStore(store.db, {
   log,
   resetHourUtc: process.env.ACTIVITY_RESET_HOUR_UTC ? Number(process.env.ACTIVITY_RESET_HOUR_UTC) : null,
 });
+
+function readExportConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(EXPORT_FILE, "utf8"));
+  } catch {
+    return { enabled: false, endpoint: "", port: "", clusterName: "", apiToken: "" };
+  }
+}
+
+function writeExportConfig(config) {
+  fs.mkdirSync(path.dirname(EXPORT_FILE), { recursive: true });
+  const temp = `${EXPORT_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
+  fs.renameSync(temp, EXPORT_FILE);
+}
+
+function exportTarget(config) {
+  const base = new URL(config.endpoint);
+  if (!["http:", "https:"].includes(base.protocol)) {
+    throw new Error("Endpoint must use HTTP or HTTPS.");
+  }
+  if (config.port && (!/^\d{1,5}$/.test(String(config.port)) || Number(config.port) < 1 || Number(config.port) > 65535)) {
+    throw new Error("Port must be between 1 and 65535.");
+  }
+  if (config.port) base.port = String(config.port);
+  base.pathname = base.pathname.replace(/\/$/, "");
+  return base.toString().replace(/\/$/, "");
+}
+
+function publicExportConfig(config = readExportConfig()) {
+  return { ...config, apiToken: config.apiToken ? "••••••••" : "", tokenConfigured: Boolean(config.apiToken) };
+}
+
+async function clusterSnapshot() {
+  let apiAccounts = [];
+  try { apiAccounts = (await client.get("/accounts")).accounts || []; } catch {}
+  const histories = store.allAccountHistories({ since: new Date(Date.now() - 365 * 86400000).toISOString() });
+  const accounts = mergeAccounts(apiAccounts, store.snapshotAccounts(), histories, store.accountActivities());
+  return {
+    schemaVersion: 1,
+    clusterName: readExportConfig().clusterName || DISPLAY_NAME,
+    sentAt: new Date().toISOString(),
+    status: currentState(),
+    accounts,
+    runs: store.snapshotRuns(100),
+    activity: store.snapshotActivity(250),
+    activityDays: JSON.parse(activity.payload({ days: 30 }).json.toString()).accounts,
+  };
+}
+
+async function sendClusterSnapshot(config = readExportConfig()) {
+  if (!config.enabled || !config.endpoint || !config.apiToken) return;
+  try {
+    const response = await fetch(`${exportTarget(config)}/api/ingest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiToken}` },
+      body: JSON.stringify(await clusterSnapshot()),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error(`Aggregator returned HTTP ${response.status}`);
+  } catch (error) {
+    log("warn", `Cluster export failed: ${error.message}`);
+  }
+}
+setInterval(() => sendClusterSnapshot(), 60000).unref();
 
 const scheduler = new Scheduler({
   client,
@@ -514,6 +583,61 @@ const DIAG_FILES = new Set(["screenshot.png", "error.txt", "dump.html"]);
 async function handleApi(req, res, url) {
   const { pathname, searchParams } = url;
   const method = req.method || "GET";
+
+  if (pathname === "/api/cluster-export" && method === "GET") {
+    return sendJson(res, 200, publicExportConfig());
+  }
+
+  if (pathname === "/api/cluster-export" && method === "PUT") {
+    const body = await readJsonBody(req);
+    const previous = readExportConfig();
+    const config = {
+      enabled: body.enabled === true,
+      endpoint: String(body.endpoint || "").trim().replace(/\/$/, ""),
+      port: String(body.port || "").trim(),
+      clusterName: String(body.clusterName || "").trim().slice(0, 120),
+      apiToken: String(body.apiToken || previous.apiToken || "").trim(),
+    };
+    if (config.enabled && (!config.endpoint || !config.clusterName || !config.apiToken)) {
+      return sendJson(res, 400, { error: "Endpoint, cluster name, and API token are required when export is enabled." });
+    }
+    if (config.port && (!/^\d{1,5}$/.test(config.port) || Number(config.port) < 1 || Number(config.port) > 65535)) {
+      return sendJson(res, 400, { error: "Port must be between 1 and 65535." });
+    }
+    if (config.endpoint) {
+      try { new URL(exportTarget(config)); }
+      catch { return sendJson(res, 400, { error: "Enter a valid endpoint URL and optional port." }); }
+    }
+    writeExportConfig(config);
+    if (config.enabled) sendClusterSnapshot().catch(() => {});
+    return sendJson(res, 200, publicExportConfig(config));
+  }
+
+  if (pathname === "/api/cluster-export/test" && method === "POST") {
+    const body = await readJsonBody(req);
+    const saved = readExportConfig();
+    const config = {
+      endpoint: String(body.endpoint || "").trim(),
+      port: String(body.port || "").trim(),
+      apiToken: String(body.apiToken || saved.apiToken || "").trim(),
+    };
+    if (!config.endpoint || !config.apiToken) return sendJson(res, 400, { error: "Enter the endpoint and API token before testing." });
+    try {
+      const target = exportTarget(config);
+      const response = await fetch(`${target}/api/test`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${config.apiToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ clusterName: String(body.clusterName || DISPLAY_NAME) }),
+        signal: AbortSignal.timeout(8000),
+      });
+      let result = {};
+      try { result = await response.json(); } catch {}
+      if (!response.ok) return sendJson(res, response.status, { error: result.error || `Aggregator returned HTTP ${response.status}.` });
+      return sendJson(res, 200, { ok: true, message: result.message || "Connection and token verified." });
+    } catch (error) {
+      return sendJson(res, 502, { error: `Could not reach aggregator: ${error.message}` });
+    }
+  }
 
   // live
   if (pathname === "/api/events" && method === "GET") {

@@ -1,0 +1,22 @@
+services:
+  reward-dashboard-back:
+    build: .
+    image: reward-dashboard-back:local
+    container_name: reward-dashboard-back
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18084:8084"
+    environment:
+      PORT: "8084"
+      DATA_DIR: /data
+      AGGREGATOR_API_TOKEN: ${AGGREGATOR_API_TOKEN:?Set AGGREGATOR_API_TOKEN in .env}
+      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:?Set DASHBOARD_USERNAME in .env}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?Set DASHBOARD_PASSWORD in .env}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - reward-dashboard-back-data:/data
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  reward-dashboard-back-data:

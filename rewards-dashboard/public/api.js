@@ -76,6 +76,10 @@ export const api = {
   deleteDashboardAccount: (email) =>
     call("DELETE", `/api/dashboard-accounts/${encodeURIComponent(email)}`),
 
+  clusterExport: () => call("GET", "/api/cluster-export"),
+  saveClusterExport: (config) => call("PUT", "/api/cluster-export", config),
+  testClusterExport: (config) => call("POST", "/api/cluster-export/test", config),
+
   control: (action, body = {}) => call("POST", `/api/control/${action}`, body),
 };
 

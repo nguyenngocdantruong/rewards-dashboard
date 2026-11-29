@@ -1,0 +1,31 @@
+services:
+  rewards-dashboard:
+    build:
+      context: ./rewards-dashboard
+    image: rewards-dashboard:local
+    container_name: rewards-dashboard
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_PORT:-8890}:8890"
+    environment:
+      CONTROL_API_URL: ${CONTROL_API_URL:?Set the cluster Control API URL}
+      CONTROL_API_TOKEN: ${CONTROL_API_TOKEN:-}
+      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:-}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      DASHBOARD_TITLE: ${DASHBOARD_TITLE:-Microsoft Rewards}
+    volumes:
+      - rewards-dashboard-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - rewards-dashboard_default
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  rewards-dashboard_default:
+    external: true
+
+volumes:
+  rewards-dashboard-data:

@@ -1,0 +1,9 @@
+{
+  "name": "reward-dashboard-back",
+  "version": "1.0.0",
+  "private": true,
+  "description": "REST collector and central dashboard for Rewards clusters",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22.13.0" }
+}

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-25T10:44:00+07:00",
+  "generatedAt": "2026-11-29T14:00:45.997Z",
   "title": "Design System: Rewards Dashboard",
   "extensions": {
     "colorMeta": {
@@ -8,49 +8,123 @@
         "role": "neutral",
         "displayName": "Graphite Canvas",
         "canonical": "#0d1117",
-        "tonalRamp": ["#05070a", "#0d1117", "#161b22", "#21262d", "#30363d", "#6e7681", "#b1bac4", "#f0f6fc"]
+        "tonalRamp": [
+          "#05070a",
+          "#0d1117",
+          "#161b22",
+          "#21262d",
+          "#30363d",
+          "#6e7681",
+          "#b1bac4",
+          "#f0f6fc"
+        ]
       },
       "signal-blue": {
         "role": "primary",
         "displayName": "Signal Blue",
         "canonical": "#1f6feb",
-        "tonalRamp": ["#0c2d6b", "#1158c7", "#1f6feb", "#388bfd", "#58a6ff", "#79c0ff", "#a5d6ff", "#ddf4ff"]
+        "tonalRamp": [
+          "#0c2d6b",
+          "#1158c7",
+          "#1f6feb",
+          "#388bfd",
+          "#58a6ff",
+          "#79c0ff",
+          "#a5d6ff",
+          "#ddf4ff"
+        ]
       },
       "signal-green": {
         "role": "semantic",
         "displayName": "Signal Green",
         "canonical": "#3fb950",
-        "tonalRamp": ["#033a16", "#196c2e", "#2ea043", "#3fb950", "#56d364", "#7ee787", "#aff5b4", "#dafbe1"]
+        "tonalRamp": [
+          "#033a16",
+          "#196c2e",
+          "#2ea043",
+          "#3fb950",
+          "#56d364",
+          "#7ee787",
+          "#aff5b4",
+          "#dafbe1"
+        ]
       },
       "signal-amber": {
         "role": "semantic",
         "displayName": "Signal Amber",
         "canonical": "#d29922",
-        "tonalRamp": ["#4d2d00", "#845306", "#9e6a03", "#bb8009", "#d29922", "#e3b341", "#f2cc60", "#fff8c5"]
+        "tonalRamp": [
+          "#4d2d00",
+          "#845306",
+          "#9e6a03",
+          "#bb8009",
+          "#d29922",
+          "#e3b341",
+          "#f2cc60",
+          "#fff8c5"
+        ]
       },
       "signal-red": {
         "role": "semantic",
         "displayName": "Signal Red",
         "canonical": "#f85149",
-        "tonalRamp": ["#67060c", "#8e1519", "#b62324", "#da3633", "#f85149", "#ff7b72", "#ffa198", "#ffebe9"]
+        "tonalRamp": [
+          "#67060c",
+          "#8e1519",
+          "#b62324",
+          "#da3633",
+          "#f85149",
+          "#ff7b72",
+          "#ffa198",
+          "#ffebe9"
+        ]
       }
     },
     "typographyMeta": {
-      "title": { "displayName": "Title", "purpose": "Brand lockup and primary view titles." },
-      "label": { "displayName": "Small-Caps Label", "purpose": "Panel headers, table headers, and KPI labels." },
-      "metric": { "displayName": "Tabular Metric", "purpose": "Live point balances, deltas, and counts." },
-      "body": { "displayName": "Body", "purpose": "Standard UI copy, form controls, and notices." }
+      "title": {
+        "displayName": "Title",
+        "purpose": "Brand lockup and primary view titles."
+      },
+      "label": {
+        "displayName": "Small-Caps Label",
+        "purpose": "Panel headers, table headers, and KPI labels."
+      },
+      "metric": {
+        "displayName": "Tabular Metric",
+        "purpose": "Live point balances, deltas, and counts."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Standard UI copy, form controls, and notices."
+      }
     },
     "shadows": [
-      { "name": "raised-overlay", "value": "0 8px 24px rgba(1, 4, 9, 0.36)", "purpose": "Floating dropdown menus and toast notifications only." }
+      {
+        "name": "raised-overlay",
+        "value": "0 8px 24px rgba(1, 4, 9, 0.36)",
+        "purpose": "Floating dropdown menus and toast notifications only."
+      }
     ],
     "motion": [
-      { "name": "ease-console", "value": "cubic-bezier(0.2, 0, 0, 1)", "purpose": "Fast 140-180ms hover, focus, and state transitions." }
+      {
+        "name": "ease-console",
+        "value": "cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Fast 140-180ms hover, focus, and state transitions."
+      }
     ],
     "breakpoints": [
-      { "name": "tablet", "value": "1200px" },
-      { "name": "stack", "value": "900px" },
-      { "name": "compact", "value": "600px" }
+      {
+        "name": "tablet",
+        "value": "1200px"
+      },
+      {
+        "name": "stack",
+        "value": "900px"
+      },
+      {
+        "name": "compact",
+        "value": "600px"
+      }
     ]
   },
   "components": [
@@ -97,15 +171,28 @@
     "northStar": "Graphite Hairline Console",
     "overview": "Rewards Dashboard is a dark-first operational console modeled on precision developer workspaces like GitHub. Surfaces are layered strictly through tonal steps and crisp 1px hairline seams rather than drop shadows or nested cards, keeping multi-account point balances, daily accumulation heatmaps, live SSE logs, and run controls effortless to scan on a desktop monitor.",
     "keyCharacteristics": [
-      "Persistent 248px left navigation rail paired with a sticky 54px run-control command bar",
+      "Persistent 248px left navigation rail with eight operational sections, paired with a sticky 54px run-control command bar",
       "Zero nested cards: hairline-divided KPI ledger strips and ruled account rows",
-      "Tabular monospace numerals (tabular-nums) for every balance, delta, duration, and log timestamp",
-      "Deliberate spatial + hairline isolation for destructive controls (Force stop, Shut down API)"
+      "Tabular monospace numerals (`tabular-nums`) for every balance, delta, duration, and log timestamp",
+      "Deliberate spatial + hairline isolation for destructive controls (`Force stop`, `Shut down API`)",
+      "Cluster export settings and the central multi-cluster ledger extend the same restrained, theme-aware operations language"
     ],
     "rules": [
-      { "name": "The State-Only Accent Rule", "body": "Saturated hues appear strictly on primary actions, active selections, data series, and live status indicators—never as decorative chrome.", "section": "colors" },
-      { "name": "The Tabular Numerals Rule", "body": "Every changing numeric readout uses font-variant-numeric: tabular-nums so live SSE updates never cause horizontal jitter.", "section": "typography" },
-      { "name": "The Hairline Seam Rule", "body": "Adjacent sibling metrics and rows share 1px hairline dividers instead of floating as separate shadowed boxes.", "section": "elevation" }
+      {
+        "name": "The State-Only Accent Rule",
+        "body": "Saturated hues appear strictly on primary actions, active selections, data series, and live status indicators—never as decorative chrome.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Numerals Rule",
+        "body": "Every changing numeric readout uses font-variant-numeric: tabular-nums so live SSE updates never cause horizontal jitter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Seam Rule",
+        "body": "Adjacent sibling metrics and rows share 1px hairline dividers instead of floating as separate shadowed boxes.",
+        "section": "elevation"
+      }
     ],
     "dos": [
       "Do derive all component colors from the theme CSS variables so all 14 themes in Dark and Light mode work seamlessly.",
