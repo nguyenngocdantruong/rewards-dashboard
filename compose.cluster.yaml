@@ -6,7 +6,7 @@ services:
     container_name: rewards-dashboard
     restart: unless-stopped
     ports:
-      - "${DASHBOARD_PORT:-8890}:8890"
+      - "127.0.0.1:${DASHBOARD_PORT:-8890}:8890"
     environment:
       CONTROL_API_URL: ${CONTROL_API_URL:?Set the cluster Control API URL}
       CONTROL_API_TOKEN: ${CONTROL_API_TOKEN:-}
@@ -29,3 +29,5 @@ networks:
 
 volumes:
   rewards-dashboard-data:
+    external: true
+    name: rewards-dashboard_rewards-dashboard-data

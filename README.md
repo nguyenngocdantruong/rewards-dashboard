@@ -51,6 +51,8 @@ Open **Cluster sync** in the cluster dashboard and enter:
 
 Press **Test connection** before **Save configuration**. A successful save starts an immediate snapshot, followed by updates every 60 seconds. Each snapshot includes the account roster, current and last-run points, point history (up to one year), recent runs, task results, and 30-day activity summaries. The sender retries on its next interval if the central API is unreachable.
 
+Each cluster dashboard keeps a stable **Cluster ID** in its local configuration. Keep that ID when changing the cluster name so the central dashboard updates the same cluster. To reserve a cluster in Rewards Central first, register it there and paste its ID into the sender's Cluster ID field.
+
 ### B. Central server — receives and combines clusters
 
 The central project lives in `reward-dashboard-back/` and does not need the bot or the cluster dashboard installed. On that server:
@@ -77,11 +79,17 @@ The receiver offers:
 | `GET` | `/api/session` | Return the current browser session status. |
 | `GET` | `/api/dashboard` | Read the combined cluster, account, points, and task data. Requires a browser session. |
 | `GET` | `/api/cluster/{name}` | Read one cluster snapshot. Requires a browser session. |
+| `POST` | `/api/clusters` | Register a pending cluster; optionally provide its stable `clusterId`. Requires a browser session. |
+| `PATCH` | `/api/clusters/{id}` | Change a cluster's display name. Requires a browser session. |
+| `POST` | `/api/clusters/{id}/approve` | Approve a pending cluster. Its next snapshot is retained. Requires a browser session. |
+| `DELETE` | `/api/clusters/{id}` | Delete a cluster and revoke its sender ID. Requires a browser session. |
 | `GET` | `/api/health` | Container health check. |
 
 The central dashboard and its REST receiver store account emails and activity details. Keep the API token private, use HTTPS when sending over the public internet, and set dashboard login credentials before exposing the web UI.
 
 The central sign-in page rate-limits failed attempts and redirects unauthenticated browser visits to `/login`. A container restart clears active sessions; sign in again with the same credentials from `.env`.
+
+New cluster IDs appear under **Awaiting approval**. Their account details are not stored or included in combined totals until approved. Existing clusters are kept approved during the database migration. Rewards Central can register a pending cluster, rename an existing cluster, approve a new cluster, and delete/revoke a cluster ID.
 
 > [!WARNING]
 > Both services need to share a Docker network so the dashboard can reach the Control API by container name. 

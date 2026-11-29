@@ -3107,21 +3107,327 @@ details[open] > summary .account-feature-caret i {
   }
 }
 
-/* REST export settings inherit the active dashboard theme. */
-.export-intro { max-width: 72ch; color: var(--text-muted); margin: 0 0 20px; }
-.export-form { display: grid; gap: 16px; max-width: 760px; }
-.export-form > label, .export-endpoint > label { display: grid; gap: 7px; color: var(--text); font-size: .82rem; font-weight: 600; }
-.export-enabled { display: flex !important; align-items: center; gap: 9px !important; }
-.export-enabled input { accent-color: var(--accent); width: 16px; height: 16px; }
-.export-endpoint { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px; }
-.export-optional { color: var(--text-muted); font-weight: 400; }
-.export-help { margin: -4px 0 0; max-width: 72ch; color: var(--text-muted); font-size: .78rem; }
-.export-actions { align-items: center; }
-.export-feedback { min-width: 180px; color: var(--text-muted); font-size: .82rem; }
+/* Cluster sync: a focused destination form beside a concise payload ledger. */
+.export-page {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+.export-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 2px 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.export-page-head h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-xl);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.export-page-head p {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-sm);
+  line-height: 1.5;
+}
+
+.export-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--font-2xs);
+  white-space: nowrap;
+}
+
+.export-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.export-state[data-enabled="true"] {
+  color: var(--positive);
+  border-color: var(--positive-border);
+  background: var(--positive-bg);
+}
+
+.export-state[data-enabled="true"] .export-state-dot {
+  background: var(--positive);
+}
+
+.export-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(248px, 300px);
+  align-items: start;
+  gap: clamp(28px, 5vw, 68px);
+  padding-top: 22px;
+}
+
+.export-form {
+  display: grid;
+  min-width: 0;
+  gap: 0;
+}
+
+.export-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 14px 0;
+  border-block: 1px solid var(--border);
+}
+
+.export-toggle-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.export-toggle-copy strong {
+  color: var(--text);
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.export-toggle-copy span {
+  color: var(--text-muted);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+}
+
+.export-switch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 24px;
+  cursor: pointer;
+}
+
+.export-switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.export-switch-track {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+  transition: background var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
+}
+
+.export-switch-track::after {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  content: "";
+  transition: transform var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease);
+}
+
+.export-switch input:checked + .export-switch-track {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.export-switch input:checked + .export-switch-track::after {
+  transform: translateX(16px);
+  background: var(--text-inverse);
+}
+
+.export-switch input:focus-visible + .export-switch-track {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.export-fields {
+  display: grid;
+  gap: 20px;
+  padding: 22px 0 24px;
+}
+
+.export-field {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  color: var(--text);
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.export-field .input {
+  width: 100%;
+  height: 38px;
+  font-size: var(--font-sm);
+}
+
+.export-field small {
+  color: var(--text-muted);
+  font-size: var(--font-2xs);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.export-field small code {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.export-field em {
+  margin-left: 4px;
+  color: var(--text-muted);
+  font-style: normal;
+  font-weight: 400;
+}
+
+.export-endpoint {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px;
+  gap: 14px;
+}
+
+.export-actions {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.export-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.export-buttons .btn {
+  height: 36px;
+  padding-inline: 14px;
+}
+
+.export-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-xs);
+  line-height: 1.5;
+}
+
+.export-feedback:empty {
+  display: none;
+}
+
+.export-feedback i {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  font-size: 15px;
+}
+
 .export-feedback[data-kind="success"] { color: var(--positive); }
 .export-feedback[data-kind="error"] { color: var(--negative); }
-@media (max-width: 600px) {
-  .export-endpoint { grid-template-columns: minmax(0, 1fr) 92px; }
-  .export-actions { align-items: stretch; flex-direction: column; }
-  .export-feedback { min-width: 0; }
+
+.export-summary {
+  padding: 18px 18px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-alt);
+}
+
+.export-summary h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.export-summary > p {
+  margin: 5px 0 12px;
+  color: var(--text-muted);
+  font-size: var(--font-xs);
+}
+
+.export-summary ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.export-summary li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 0;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+}
+
+.export-summary li i {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-size: 16px;
+}
+
+.export-summary-foot {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 4px -18px 0;
+  padding: 13px 18px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--font-2xs);
+  line-height: 1.5;
+}
+
+.export-summary-foot i {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--accent);
+  font-size: 15px;
+}
+
+@media (max-width: 900px) {
+  .export-layout { grid-template-columns: minmax(0, 1fr) 248px; gap: 24px; }
+  .export-endpoint { grid-template-columns: minmax(0, 1fr) 104px; }
+}
+
+@media (max-width: 700px) {
+  .export-page-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .export-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .export-summary { max-width: none; }
+}
+
+@media (max-width: 480px) {
+  .export-endpoint { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .export-buttons { display: grid; grid-template-columns: 1fr; }
+  .export-buttons .btn { width: 100%; }
 }

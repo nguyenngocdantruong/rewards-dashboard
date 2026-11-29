@@ -10,32 +10,90 @@ let messageKind = "";
 function render() {
   if (!root || !config) return;
   root.innerHTML = `
-    <section class="panel" aria-labelledby="export-heading">
-      <div class="panel-head">
-        <h2 id="export-heading">Send this cluster to the central dashboard</h2>
-        <span class="panel-sub">REST API · snapshots every 60 seconds</span>
+    <section class="export-page" aria-labelledby="export-heading">
+      <header class="export-page-head">
+        <div>
+          <h2 id="export-heading">Cluster sync</h2>
+          <p>Send this cluster’s account and activity data to your central dashboard.</p>
+        </div>
+        <span class="export-state" data-enabled="${config.enabled ? "true" : "false"}">
+          <span class="export-state-dot" aria-hidden="true"></span>
+          ${config.enabled ? "Automatic snapshots on" : "Automatic snapshots off"}
+        </span>
+      </header>
+      <div class="export-layout">
+        <form id="exportForm" class="export-form">
+          <div class="export-toggle-row">
+            <div class="export-toggle-copy">
+              <strong>Automatic snapshots</strong>
+              <span>Send updates every 60 seconds after setup.</span>
+            </div>
+            <label class="export-switch" aria-label="Enable automatic snapshots">
+              <input id="exportEnabled" type="checkbox" ${config.enabled ? "checked" : ""}>
+              <span class="export-switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <div class="export-fields">
+            <label class="export-field">
+              <span>Cluster name</span>
+              <input class="input" id="exportName" maxlength="120" required value="${U.escapeAttr(config.clusterName || "")}" placeholder="e.g. home-server">
+              <small>The label shown in Rewards Central. You can change it later without creating another cluster.</small>
+            </label>
+            <label class="export-field">
+              <span>Cluster ID</span>
+              <input class="input input--mono" id="exportId" maxlength="120" required value="${U.escapeAttr(config.clusterId || "")}" autocomplete="off" spellcheck="false">
+              <small>Keep this ID to update the same cluster when its name changes. Paste an ID here if you reserved the cluster in Rewards Central.</small>
+            </label>
+            <div class="export-endpoint">
+              <label class="export-field">
+                <span>Backend endpoint</span>
+                <input class="input" id="exportEndpoint" type="url" value="${U.escapeAttr(config.endpoint || "")}" placeholder="https://rewards.example.com" required>
+                <small>Enter the central dashboard’s URL.</small>
+              </label>
+              <label class="export-field export-port">
+                <span>Port <em>optional</em></span>
+                <input class="input" id="exportPort" inputmode="numeric" value="${U.escapeAttr(config.port || "")}" placeholder="443">
+                <small>Leave blank for HTTPS.</small>
+              </label>
+            </div>
+            <label class="export-field">
+              <span>Backend API token</span>
+              <input class="input" id="exportToken" type="password" autocomplete="new-password" placeholder="${config.tokenConfigured ? "Saved · leave blank to keep current token" : "Paste AGGREGATOR_API_TOKEN"}">
+              <small>Use the <code>AGGREGATOR_API_TOKEN</code> from the central backend’s <code>.env</code>.</small>
+            </label>
+          </div>
+
+          <div class="export-actions">
+            <div class="export-buttons">
+              <button type="button" class="btn" id="exportTest" ${busy ? "disabled" : ""}><i class="ph ph-plugs-connected" aria-hidden="true"></i> Test connection</button>
+              <button type="submit" class="btn btn-primary" ${busy ? "disabled" : ""}><i class="ph ph-floppy-disk" aria-hidden="true"></i> Save configuration</button>
+            </div>
+            <span id="exportFeedback" class="export-feedback" data-kind="${messageKind}" role="status" aria-live="polite">${U.escapeHtml(message)}</span>
+          </div>
+        </form>
+
+        <aside class="export-summary" aria-labelledby="export-summary-heading">
+          <h3 id="export-summary-heading">Snapshot contents</h3>
+          <p>Each update includes:</p>
+          <ul>
+            <li><i class="ph ph-users-three" aria-hidden="true"></i><span>Account roster and point totals</span></li>
+            <li><i class="ph ph-chart-line-up" aria-hidden="true"></i><span>Point history, up to one year</span></li>
+            <li><i class="ph ph-clock-counter-clockwise" aria-hidden="true"></i><span>Recent runs and task results</span></li>
+            <li><i class="ph ph-calendar-check" aria-hidden="true"></i><span>30-day activity summaries</span></li>
+          </ul>
+          <div class="export-summary-foot">
+            <i class="ph ph-arrows-clockwise" aria-hidden="true"></i>
+            <span>Saving sends the first snapshot. Automatic updates follow every 60 seconds when enabled.</span>
+          </div>
+        </aside>
       </div>
-      <p class="export-intro">Account balances, point history, recent runs, and task activity are sent to your central <code>reward-dashboard-back</code> instance.</p>
-      <form id="exportForm" class="export-form">
-        <label class="export-enabled"><input id="exportEnabled" type="checkbox" ${config.enabled ? "checked" : ""}> Enable automatic snapshots</label>
-        <label>Cluster name<input class="input" id="exportName" maxlength="120" required value="${U.escapeAttr(config.clusterName || "")}" placeholder="e.g. home-server"></label>
-        <div class="export-endpoint">
-          <label>Backend endpoint<input class="input" id="exportEndpoint" type="url" value="${U.escapeAttr(config.endpoint || "")}" placeholder="https://rewards.dev8084.io.vn" required></label>
-          <label class="export-port">Port <span class="export-optional">optional</span><input class="input" id="exportPort" inputmode="numeric" value="${U.escapeAttr(config.port || "")}" placeholder="443"></label>
-        </div>
-        <label>Backend API token<input class="input" id="exportToken" type="password" autocomplete="new-password" placeholder="${config.tokenConfigured ? "Saved · leave blank to keep current token" : "Paste the token from the backend .env"}"></label>
-        <p class="export-help">For HTTPS tunnel URLs, leave Port empty. Use <code>http://host</code> and the backend's exposed port when both services are on a private network.</p>
-        <div class="form-actions export-actions">
-          <button type="button" class="btn" id="exportTest" ${busy ? "disabled" : ""}>Test connection</button>
-          <button type="submit" class="btn btn-primary" ${busy ? "disabled" : ""}>Save configuration</button>
-          <span id="exportFeedback" class="export-feedback" data-kind="${messageKind}" role="status" aria-live="polite">${U.escapeHtml(message)}</span>
-        </div>
-      </form>
     </section>`;
 
   const values = () => ({
     enabled: U.$("#exportEnabled", root).checked,
     clusterName: U.$("#exportName", root).value.trim(),
+    clusterId: U.$("#exportId", root).value.trim(),
     endpoint: U.$("#exportEndpoint", root).value.trim(),
     port: U.$("#exportPort", root).value.trim(),
     apiToken: U.$("#exportToken", root).value,
@@ -57,7 +115,16 @@ function render() {
     busy = true; setBusy(true);
     try {
       config = await api.saveClusterExport(submitted);
-      message = "Configuration saved. The first snapshot is being sent."; messageKind = "success";
+      if (config.snapshotResult?.approvalRequired) {
+        message = "Configuration saved. This cluster is waiting for approval in Rewards Central.";
+        messageKind = "success";
+      } else if (config.snapshotResult?.error) {
+        message = `Configuration saved, but the first snapshot failed: ${config.snapshotResult.error}`;
+        messageKind = "error";
+      } else {
+        message = "Configuration saved. The first snapshot was sent.";
+        messageKind = "success";
+      }
       render();
     } catch (error) {
       message = error.message; messageKind = "error";
@@ -69,7 +136,8 @@ function render() {
 function renderFeedback() {
   const el = root && U.$("#exportFeedback", root);
   if (!el) return;
-  el.textContent = message;
+  const icon = messageKind === "success" ? "ph-check-circle" : "ph-warning-circle";
+  el.innerHTML = message ? `<i class="ph ${icon}" aria-hidden="true"></i><span>${U.escapeHtml(message)}</span>` : "";
   el.dataset.kind = messageKind;
 }
 

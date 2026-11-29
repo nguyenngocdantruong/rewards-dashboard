@@ -60,11 +60,17 @@ const activity = new ActivityStore(store.db, {
 });
 
 function readExportConfig() {
+  let config;
   try {
-    return JSON.parse(fs.readFileSync(EXPORT_FILE, "utf8"));
+    config = JSON.parse(fs.readFileSync(EXPORT_FILE, "utf8"));
   } catch {
-    return { enabled: false, endpoint: "", port: "", clusterName: "", apiToken: "" };
+    config = { enabled: false, endpoint: "", port: "", clusterName: "", apiToken: "" };
   }
+  if (!/^[A-Za-z0-9_-]{8,120}$/.test(String(config.clusterId || ""))) {
+    config.clusterId = crypto.randomUUID();
+    writeExportConfig(config);
+  }
+  return config;
 }
 
 function writeExportConfig(config) {
@@ -92,13 +98,15 @@ function publicExportConfig(config = readExportConfig()) {
 }
 
 async function clusterSnapshot() {
+  const exportConfig = readExportConfig();
   let apiAccounts = [];
   try { apiAccounts = (await client.get("/accounts")).accounts || []; } catch {}
   const histories = store.allAccountHistories({ since: new Date(Date.now() - 365 * 86400000).toISOString() });
   const accounts = mergeAccounts(apiAccounts, store.snapshotAccounts(), histories, store.accountActivities());
   return {
     schemaVersion: 1,
-    clusterName: readExportConfig().clusterName || DISPLAY_NAME,
+    clusterId: exportConfig.clusterId,
+    clusterName: exportConfig.clusterName || DISPLAY_NAME,
     sentAt: new Date().toISOString(),
     status: currentState(),
     accounts,
@@ -109,7 +117,7 @@ async function clusterSnapshot() {
 }
 
 async function sendClusterSnapshot(config = readExportConfig()) {
-  if (!config.enabled || !config.endpoint || !config.apiToken) return;
+  if (!config.enabled || !config.endpoint || !config.apiToken) return null;
   try {
     const response = await fetch(`${exportTarget(config)}/api/ingest`, {
       method: "POST",
@@ -118,8 +126,11 @@ async function sendClusterSnapshot(config = readExportConfig()) {
       signal: AbortSignal.timeout(12000),
     });
     if (!response.ok) throw new Error(`Aggregator returned HTTP ${response.status}`);
+    const result = await response.json().catch(() => ({}));
+    return { approvalRequired: result.approvalRequired === true, receivedAt: result.receivedAt || null };
   } catch (error) {
     log("warn", `Cluster export failed: ${error.message}`);
+    return { error: error.message };
   }
 }
 setInterval(() => sendClusterSnapshot(), 60000).unref();
@@ -591,11 +602,16 @@ async function handleApi(req, res, url) {
   if (pathname === "/api/cluster-export" && method === "PUT") {
     const body = await readJsonBody(req);
     const previous = readExportConfig();
+    const submittedClusterId = String(body.clusterId || "").trim();
+    if (submittedClusterId && !/^[A-Za-z0-9_-]{8,120}$/.test(submittedClusterId)) {
+      return sendJson(res, 400, { error: "Cluster ID must be 8–120 letters, numbers, underscores, or hyphens." });
+    }
     const config = {
       enabled: body.enabled === true,
       endpoint: String(body.endpoint || "").trim().replace(/\/$/, ""),
       port: String(body.port || "").trim(),
       clusterName: String(body.clusterName || "").trim().slice(0, 120),
+      clusterId: submittedClusterId || previous.clusterId || crypto.randomUUID(),
       apiToken: String(body.apiToken || previous.apiToken || "").trim(),
     };
     if (config.enabled && (!config.endpoint || !config.clusterName || !config.apiToken)) {
@@ -609,8 +625,8 @@ async function handleApi(req, res, url) {
       catch { return sendJson(res, 400, { error: "Enter a valid endpoint URL and optional port." }); }
     }
     writeExportConfig(config);
-    if (config.enabled) sendClusterSnapshot().catch(() => {});
-    return sendJson(res, 200, publicExportConfig(config));
+    const snapshotResult = config.enabled ? await sendClusterSnapshot(config) : null;
+    return sendJson(res, 200, { ...publicExportConfig(config), snapshotResult });
   }
 
   if (pathname === "/api/cluster-export/test" && method === "POST") {
