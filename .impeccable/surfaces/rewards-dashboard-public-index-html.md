@@ -10,7 +10,7 @@ related_targets: ["rewards-dashboard/public/style.css"]
 - **Scope**: `rewards-dashboard/public/index.html`, `rewards-dashboard/public/style.css`, and all 8 operational view templates (`overview`, `accounts`, `logs`, `runs`, `schedule`, `config`, `diagnostics`, `export`)
 - **Visitor Mode**: Operate
 - **Audience & Job**: Self-hosted operator using the cluster dashboard to track Microsoft Rewards balances, daily accumulation trends, streaks, live runs, 60-second login approval codes, logs, schedules, bot config, and export status.
-- **Constraints**: Preserve existing DOM IDs, event hooks, SSE stream handlers, Dark/Light mode toggle, and all 14 themes. The **Cluster sync** view configures a named cluster's central REST endpoint and Bearer token. **Test connection** checks the unsaved settings; **Save configuration** persists them and initiates snapshot export, followed by periodic updates. Keep this separate from the bot config editor.
+- **Constraints**: Preserve existing DOM IDs, event hooks, SSE stream handlers, Dark/Light mode toggle, and all 14 themes. The **Cluster sync** view configures a named cluster's central REST endpoint and Bearer token. **Test connection** checks the unsaved settings; **Save configuration** persists them and sends an initial snapshot. Later full snapshots go after run completion or on operator request; lightweight heartbeats go every 15 minutes. Keep this separate from the bot config editor.
 
 ## Direction contract
 

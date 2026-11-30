@@ -56,7 +56,7 @@ Open **Cluster sync** in the cluster dashboard and enter:
 - **Port**: leave empty for the HTTPS tunnel/default port, or enter the private backend port when using HTTP directly.
 - **Backend API token**: the `AGGREGATOR_API_TOKEN` configured on the central server.
 
-Press **Test connection** before **Save configuration**. A successful save starts an immediate snapshot, followed by updates every 60 seconds. Each snapshot includes the account roster, current and last-run points, recent runs, task results, and daily activity/balance summaries for the last 30 Rewards days. The sender retries on its next interval if the central API is unreachable.
+Press **Test connection** before **Save configuration**. Saving sends the first full snapshot. Later full snapshots are sent when a bot run completes or when an operator presses **Send snapshot now** in **Cluster sync**. While sync is enabled, the sender also posts a small heartbeat to `POST /api/ping` every 15 minutes. The heartbeat updates presence without replacing the stored snapshot. Each full snapshot includes the account roster, current and last-run points, recent runs, task results, and daily activity/balance summaries for the last 30 Rewards days.
 
 Each cluster dashboard keeps a stable **Cluster ID** in its local configuration. Keep that ID when changing the cluster name so the central dashboard updates the same cluster. To reserve a cluster in Rewards Central first, register it there and paste its ID into the sender's Cluster ID field.
 
@@ -81,6 +81,7 @@ The receiver offers:
 | --- | --- | --- |
 | `POST` | `/api/test` | Validate connectivity and the Bearer token before saving a cluster configuration. |
 | `POST` | `/api/ingest` | Receive and replace the latest snapshot for a `clusterName`. Requires the Bearer token. |
+| `POST` | `/api/ping` | Refresh cluster presence without uploading or replacing snapshot data. Requires the Bearer token and a registered `clusterId`. |
 | `POST` | `/api/login` | Validate dashboard username/password and start a browser session. |
 | `POST` | `/api/logout` | End the current browser session. |
 | `GET` | `/api/session` | Return the current browser session status. |
@@ -96,7 +97,7 @@ The central dashboard and its REST receiver store account emails and activity de
 
 The central sign-in page rate-limits failed attempts and redirects unauthenticated browser visits to `/login`. A container restart clears active sessions; sign in again with the same credentials from `.env`.
 
-Rewards Central shows each cluster's last-seen online state (offline after three minutes without a snapshot), today's and yesterday's Rewards-day gains, and a combined point-balance chart for 7 or 30 days. It also summarizes account outcomes and supports email search, status filtering, sorting by points or last run, a 15-second auto-refresh toggle, error-detail tooltips, and expand/collapse all clusters. Daily gains and history use the activity summaries sent with cluster snapshots; the chart fills in as those snapshots arrive.
+Rewards Central considers a cluster online when it has received a heartbeat or snapshot in the last 30 minutes. New dashboards send heartbeats every 15 minutes; legacy dashboards remain compatible because every accepted `/api/ingest` snapshot also refreshes presence. Clusters go offline when neither signal arrives for 30 minutes. Central also shows today's and yesterday's Rewards-day gains and a combined point-balance chart for 7 or 30 days. It summarizes account outcomes and supports email search, status filtering, sorting by points or last run, a 15-second page refresh toggle, error-detail tooltips, and expand/collapse all clusters. Daily gains and history use the activity summaries sent with full snapshots.
 
 New cluster IDs appear under **Awaiting approval**. Their account details are not stored or included in combined totals until approved. Existing clusters are kept approved during the database migration. Rewards Central can register a pending cluster, rename an existing cluster, approve a new cluster, and delete/revoke a cluster ID.
 

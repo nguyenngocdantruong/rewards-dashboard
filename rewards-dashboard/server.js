@@ -137,7 +137,32 @@ async function sendClusterSnapshot(config = readExportConfig()) {
     return { error: error.message };
   }
 }
-setInterval(() => sendClusterSnapshot(), 60000).unref();
+
+async function sendClusterHeartbeat(config = readExportConfig()) {
+  if (!config.enabled || !config.endpoint || !config.apiToken) return null;
+  try {
+    const response = await fetch(`${exportTarget(config)}/api/ping`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiToken}` },
+      body: JSON.stringify({
+        schemaVersion: 1,
+        clusterId: config.clusterId,
+        clusterName: config.clusterName || DISPLAY_NAME,
+        sentAt: new Date().toISOString(),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `Aggregator returned HTTP ${response.status}`);
+    return result;
+  } catch (error) {
+    log("warn", `Cluster heartbeat failed: ${error.message}`);
+    return { error: error.message };
+  }
+}
+
+setInterval(() => sendClusterHeartbeat(), 15 * 60_000).unref();
+setTimeout(() => sendClusterHeartbeat(), 2000).unref();
 
 const scheduler = new Scheduler({
   client,
@@ -202,6 +227,7 @@ const backend = {
 };
 
 let lastLogId = null;
+let lastCompletionSnapshotKey = null;
 let lastHealthUptime = null;
 let lastHealthyCheckedAt = null;
 
@@ -282,9 +308,17 @@ hub.on("status", (status) => {
     } catch (e) {
       log("warn", `Could not record the run exit: ${e.message}`);
     }
-    // Capture /status extras (earnable, searchSummary...) before the next run
-    // replaces them, and pull the finished run from /history.
-    activity.syncSoon(client, status);
+    const runKey = String(status.lastExit.runId || status.lastExit.at || JSON.stringify(status.lastExit));
+    if (runKey !== lastCompletionSnapshotKey) {
+      lastCompletionSnapshotKey = runKey;
+      void (async () => {
+        // Capture the completed run before sending its full snapshot.
+        try { await activity.sync(client, status); }
+        catch (error) { log("warn", `Could not sync activity before cluster snapshot: ${error.message}`); }
+        const result = await sendClusterSnapshot();
+        if (result && !result.error) log("info", "Run completion snapshot sent to the central dashboard.");
+      })();
+    }
   }
 
   hub.broadcast("state", currentState());
@@ -631,6 +665,15 @@ async function handleApi(req, res, url) {
     writeExportConfig(config);
     const snapshotResult = config.enabled ? await sendClusterSnapshot(config) : null;
     return sendJson(res, 200, { ...publicExportConfig(config), snapshotResult });
+  }
+
+  if (pathname === "/api/cluster-export/send" && method === "POST") {
+    const config = readExportConfig();
+    if (!config.enabled) return sendJson(res, 409, { error: "Enable cluster sync before sending a snapshot." });
+    const result = await sendClusterSnapshot(config);
+    if (!result) return sendJson(res, 409, { error: "Cluster sync is not configured." });
+    if (result.error) return sendJson(res, 502, { error: result.error });
+    return sendJson(res, 200, { ok: true, ...result });
   }
 
   if (pathname === "/api/cluster-export/test" && method === "POST") {

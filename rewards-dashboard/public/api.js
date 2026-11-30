@@ -78,6 +78,7 @@ export const api = {
 
   clusterExport: () => call("GET", "/api/cluster-export"),
   saveClusterExport: (config) => call("PUT", "/api/cluster-export", config),
+  sendClusterSnapshot: () => call("POST", "/api/cluster-export/send"),
   testClusterExport: (config) => call("POST", "/api/cluster-export/test", config),
 
   control: (action, body = {}) => call("POST", `/api/control/${action}`, body),

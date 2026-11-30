@@ -12,6 +12,7 @@ const TOKEN = process.env.AGGREGATOR_API_TOKEN || "";
 const USER = process.env.DASHBOARD_USERNAME || "";
 const PASS = process.env.DASHBOARD_PASSWORD || "";
 const PUBLIC_DIR = path.join(__dirname, "public");
+const CLUSTER_OFFLINE_MS = 30 * 60 * 1000;
 if (!TOKEN) throw new Error("AGGREGATOR_API_TOKEN must be set");
 if (!USER || !PASS) throw new Error("DASHBOARD_USERNAME and DASHBOARD_PASSWORD must be set");
 const SESSION_COOKIE = "rewards_central_session";
@@ -23,6 +24,7 @@ const db = new DatabaseSync(path.join(DATA_DIR, "aggregator.sqlite"));
 db.exec(`CREATE TABLE IF NOT EXISTS clusters (
   name TEXT PRIMARY KEY,
   received_at TEXT NOT NULL,
+  last_seen_at TEXT,
   payload TEXT NOT NULL
 ) STRICT`);
 const clusterColumns = new Set(db.prepare("PRAGMA table_info(clusters)").all().map((column) => column.name));
@@ -32,6 +34,8 @@ if (!clusterColumns.has("status")) db.exec("ALTER TABLE clusters ADD COLUMN stat
 if (!clusterColumns.has("account_count")) db.exec("ALTER TABLE clusters ADD COLUMN account_count INTEGER NOT NULL DEFAULT 0");
 if (!clusterColumns.has("name_managed")) db.exec("ALTER TABLE clusters ADD COLUMN name_managed INTEGER NOT NULL DEFAULT 0");
 if (!clusterColumns.has("legacy_identity")) db.exec("ALTER TABLE clusters ADD COLUMN legacy_identity INTEGER NOT NULL DEFAULT 0");
+if (!clusterColumns.has("last_seen_at")) db.exec("ALTER TABLE clusters ADD COLUMN last_seen_at TEXT");
+db.exec("UPDATE clusters SET last_seen_at = received_at WHERE last_seen_at IS NULL AND received_at != ''");
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS clusters_cluster_id_unique ON clusters(cluster_id) WHERE cluster_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS clusters_source_name_idx ON clusters(source_name);
   CREATE TABLE IF NOT EXISTS revoked_clusters (
@@ -45,20 +49,22 @@ for (const legacy of db.prepare("SELECT name, payload FROM clusters WHERE cluste
   try { payload = JSON.parse(legacy.payload); } catch {}
   migrateLegacyIdentity.run(`legacy_${crypto.randomUUID()}`, String(payload.clusterName || legacy.name), Array.isArray(payload.accounts) ? payload.accounts.length : 0, legacy.name);
 }
-const getApprovedClusters = db.prepare("SELECT name, cluster_id AS id, legacy_identity AS legacyIdentity, received_at AS receivedAt, account_count AS accountCount, payload FROM clusters WHERE status = 'approved' ORDER BY name COLLATE NOCASE");
-const getPendingClusters = db.prepare("SELECT name, cluster_id AS id, source_name AS sourceName, status, received_at AS receivedAt, account_count AS accountCount FROM clusters WHERE status = 'pending' ORDER BY received_at DESC, name COLLATE NOCASE");
-const getClusterById = db.prepare("SELECT name, cluster_id AS id, source_name AS sourceName, status, received_at AS receivedAt, account_count AS accountCount, name_managed AS nameManaged, legacy_identity AS legacyIdentity, payload FROM clusters WHERE cluster_id = ?");
-const getClustersBySourceName = db.prepare("SELECT name, cluster_id AS id, source_name AS sourceName, status, received_at AS receivedAt, account_count AS accountCount, name_managed AS nameManaged, legacy_identity AS legacyIdentity, payload FROM clusters WHERE source_name = ?");
-const adoptLegacyCluster = db.prepare("UPDATE clusters SET cluster_id = ?, source_name = ?, received_at = ?, account_count = ?, payload = ?, legacy_identity = 0 WHERE name = ? AND legacy_identity = 1");
-const insertCluster = db.prepare("INSERT INTO clusters (name, received_at, payload, cluster_id, source_name, status, account_count, name_managed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-const updateApprovedCluster = db.prepare("UPDATE clusters SET name = ?, source_name = ?, received_at = ?, account_count = ?, payload = ? WHERE cluster_id = ?");
-const updatePendingCluster = db.prepare("UPDATE clusters SET source_name = ?, received_at = ?, account_count = ? WHERE cluster_id = ?");
+const getApprovedClusters = db.prepare("SELECT name, cluster_id AS id, legacy_identity AS legacyIdentity, received_at AS receivedAt, last_seen_at AS lastSeenAt, account_count AS accountCount, payload FROM clusters WHERE status = 'approved' ORDER BY name COLLATE NOCASE");
+const getPendingClusters = db.prepare("SELECT name, cluster_id AS id, source_name AS sourceName, status, received_at AS receivedAt, last_seen_at AS lastSeenAt, account_count AS accountCount FROM clusters WHERE status = 'pending' ORDER BY received_at DESC, name COLLATE NOCASE");
+const getClusterById = db.prepare("SELECT name, cluster_id AS id, source_name AS sourceName, status, received_at AS receivedAt, last_seen_at AS lastSeenAt, account_count AS accountCount, name_managed AS nameManaged, legacy_identity AS legacyIdentity, payload FROM clusters WHERE cluster_id = ?");
+const getClustersBySourceName = db.prepare("SELECT name, cluster_id AS id, source_name AS sourceName, status, received_at AS receivedAt, last_seen_at AS lastSeenAt, account_count AS accountCount, name_managed AS nameManaged, legacy_identity AS legacyIdentity, payload FROM clusters WHERE source_name = ?");
+const adoptLegacyCluster = db.prepare("UPDATE clusters SET cluster_id = ?, source_name = ?, received_at = ?, last_seen_at = ?, account_count = ?, payload = ?, legacy_identity = 0 WHERE name = ? AND legacy_identity = 1");
+const adoptLegacyHeartbeat = db.prepare("UPDATE clusters SET cluster_id = ?, source_name = ?, last_seen_at = ?, legacy_identity = 0 WHERE name = ? AND legacy_identity = 1");
+const insertCluster = db.prepare("INSERT INTO clusters (name, received_at, last_seen_at, payload, cluster_id, source_name, status, account_count, name_managed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+const updateApprovedCluster = db.prepare("UPDATE clusters SET name = ?, source_name = ?, received_at = ?, last_seen_at = ?, account_count = ?, payload = ? WHERE cluster_id = ?");
+const updatePendingCluster = db.prepare("UPDATE clusters SET source_name = ?, received_at = ?, last_seen_at = ?, account_count = ? WHERE cluster_id = ?");
+const updateClusterHeartbeat = db.prepare("UPDATE clusters SET last_seen_at = ? WHERE cluster_id = ?");
 const approveCluster = db.prepare("UPDATE clusters SET status = 'approved' WHERE cluster_id = ? AND status = 'pending'");
 const renameCluster = db.prepare("UPDATE clusters SET name = ?, name_managed = 1 WHERE cluster_id = ?");
 const clusterNameExists = db.prepare("SELECT 1 AS found FROM clusters WHERE name = ? AND cluster_id != ? LIMIT 1");
 const clusterNameExistsAny = db.prepare("SELECT 1 AS found FROM clusters WHERE name = ? LIMIT 1");
 const clusterIdExists = db.prepare("SELECT 1 AS found FROM clusters WHERE cluster_id = ? LIMIT 1");
-const insertManualCluster = db.prepare("INSERT INTO clusters (name, received_at, payload, cluster_id, source_name, status, account_count, name_managed) VALUES (?, '', '{}', ?, '', 'pending', 0, 1)");
+const insertManualCluster = db.prepare("INSERT INTO clusters (name, received_at, last_seen_at, payload, cluster_id, source_name, status, account_count, name_managed) VALUES (?, '', NULL, '{}', ?, '', 'pending', 0, 1)");
 const recordRevocation = db.prepare("INSERT INTO revoked_clusters (cluster_id, source_name, revoked_at) VALUES (?, ?, ?) ON CONFLICT(cluster_id) DO UPDATE SET source_name=excluded.source_name, revoked_at=excluded.revoked_at");
 const isRevokedId = db.prepare("SELECT 1 AS found FROM revoked_clusters WHERE cluster_id = ? LIMIT 1");
 const isRevokedSource = db.prepare("SELECT 1 AS found FROM revoked_clusters WHERE source_name = ? AND source_name != '' LIMIT 1");
@@ -152,8 +158,9 @@ function dashboardData() {
   const now = Date.now();
   const clusters = getApprovedClusters.all().map((row) => {
     const payload = JSON.parse(row.payload || "{}");
-    const age = now - Date.parse(row.receivedAt || "");
-    return { ...row, payload, online: Number.isFinite(age) && age < 180_000, lastSeenMinutes: Number.isFinite(age) ? Math.max(0, Math.floor(age / 60_000)) : null };
+    const lastSeenAt = row.lastSeenAt || row.receivedAt;
+    const age = now - Date.parse(lastSeenAt || "");
+    return { ...row, payload, online: Number.isFinite(age) && age < CLUSTER_OFFLINE_MS, lastSeenAt, lastSeenMinutes: Number.isFinite(age) ? Math.max(0, Math.floor(age / 60_000)) : null };
   });
   const pendingClusters = getPendingClusters.all();
   const accounts = clusters.flatMap((cluster) => (cluster.payload.accounts || []).map((account) => ({ ...account, cluster: cluster.name, clusterId: cluster.id, clusterOnline: cluster.online })));
@@ -249,29 +256,57 @@ function receiveClusterSnapshot(body, receivedAt) {
   const accountCount = body.accounts.length;
 
   if (row?.legacyIdentity && requestedId) {
-    adoptLegacyCluster.run(clusterId, sourceName, receivedAt, accountCount, serialized, row.name);
+    adoptLegacyCluster.run(clusterId, sourceName, receivedAt, receivedAt, accountCount, serialized, row.name);
     row = getClusterById.get(clusterId);
   }
 
   row = getClusterById.get(clusterId) || row;
   if (row) {
     if (row.status === "pending") {
-      updatePendingCluster.run(sourceName, receivedAt, accountCount, clusterId);
+      updatePendingCluster.run(sourceName, receivedAt, receivedAt, accountCount, clusterId);
       return { status: 202, body: { ok: true, approvalRequired: true, clusterName: row.name, accounts: accountCount } };
     }
     const displayName = row.nameManaged ? row.name : sourceName;
-    updateApprovedCluster.run(displayName, sourceName, receivedAt, accountCount, serialized, clusterId);
+    updateApprovedCluster.run(displayName, sourceName, receivedAt, receivedAt, accountCount, serialized, clusterId);
     return { status: 200, body: { ok: true, receivedAt, clusterId, clusterName: displayName, accounts: accountCount } };
   }
 
-  insertCluster.run(sourceName, receivedAt, "{}", clusterId, sourceName, "pending", accountCount, 0);
+  insertCluster.run(sourceName, receivedAt, receivedAt, "{}", clusterId, sourceName, "pending", accountCount, 0);
   return { status: 202, body: { ok: true, approvalRequired: true, clusterId, clusterName: sourceName, accounts: accountCount } };
+}
+
+function receiveClusterHeartbeat(body, receivedAt) {
+  const clusterId = String(body.clusterId || "").trim();
+  const sourceName = normalizedClusterName(body.clusterName);
+  if (!clusterId || !validClusterId(clusterId)) return { status: 400, body: { error: "A valid clusterId is required." } };
+  if (isRevokedId.get(clusterId)) return { status: 410, body: { error: "This cluster ID was revoked. Register the cluster again with a new ID." } };
+
+  let row = getClusterById.get(clusterId);
+  if (!row && sourceName) {
+    const candidates = getClustersBySourceName.all(sourceName);
+    if (candidates.length > 1) return { status: 409, body: { error: "More than one cluster uses this name. Send a full snapshot to link its stable ID." } };
+    if (candidates.length === 1 && candidates[0].legacyIdentity && !clusterIdExists.get(clusterId)) {
+      row = candidates[0];
+      adoptLegacyHeartbeat.run(clusterId, sourceName, receivedAt, row.name);
+      row = getClusterById.get(clusterId);
+    }
+  }
+  if (!row) return { status: 404, body: { error: "Cluster is not registered yet. Send a full snapshot first." } };
+  updateClusterHeartbeat.run(receivedAt, clusterId);
+  return { status: 200, body: { ok: true, clusterId, lastSeenAt: receivedAt, approvalRequired: row.status === "pending" } };
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const { pathname } = url;
   if (pathname === "/api/health" && req.method === "GET") return json(res, 200, { ok: true });
+  if (pathname === "/api/ping" && req.method === "POST") {
+    if (!apiAuthorized(req)) return json(res, 401, { error: "Invalid API token." });
+    try {
+      const result = receiveClusterHeartbeat(await readBody(req, 4096), new Date().toISOString());
+      return json(res, result.status, result.body);
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
   if (pathname === "/api/login" && req.method === "POST") {
     if (!sameOrigin(req)) return json(res, 403, { error: "Login request origin was rejected." });
     if (loginBlocked(req)) return json(res, 429, { error: "Too many login attempts. Try again in 15 minutes." });
@@ -378,7 +413,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith("/api/cluster/") && req.method === "GET") {
     const name = decodeURIComponent(pathname.slice("/api/cluster/".length));
     const row = getApprovedClusters.all().find((item) => item.name === name);
-    return row ? json(res, 200, { name: row.name, id: row.id, receivedAt: row.receivedAt, payload: JSON.parse(row.payload || "{}") }) : json(res, 404, { error: "Cluster not found." });
+    return row ? json(res, 200, { name: row.name, id: row.id, receivedAt: row.receivedAt, lastSeenAt: row.lastSeenAt, payload: JSON.parse(row.payload || "{}") }) : json(res, 404, { error: "Cluster not found." });
   }
   const file = pathname === "/" ? "index.html" : pathname === "/login" ? "login.html" : pathname.slice(1);
   if (file.includes("..") || file.includes("\\")) return json(res, 400, { error: "Invalid path." });

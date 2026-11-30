@@ -18,17 +18,17 @@ function render() {
         </div>
         <span class="export-state" data-enabled="${config.enabled ? "true" : "false"}">
           <span class="export-state-dot" aria-hidden="true"></span>
-          ${config.enabled ? "Automatic snapshots on" : "Automatic snapshots off"}
+          ${config.enabled ? "Cluster sync enabled" : "Cluster sync disabled"}
         </span>
       </header>
       <div class="export-layout">
         <form id="exportForm" class="export-form">
           <div class="export-toggle-row">
             <div class="export-toggle-copy">
-              <strong>Automatic snapshots</strong>
-              <span>Send updates every 60 seconds after setup.</span>
+              <strong>Cluster sync</strong>
+              <span>Send a small heartbeat every 15 minutes. Full snapshots go after runs finish or on request.</span>
             </div>
-            <label class="export-switch" aria-label="Enable automatic snapshots">
+            <label class="export-switch" aria-label="Enable cluster sync">
               <input id="exportEnabled" type="checkbox" ${config.enabled ? "checked" : ""}>
               <span class="export-switch-track" aria-hidden="true"></span>
             </label>
@@ -67,6 +67,7 @@ function render() {
           <div class="export-actions">
             <div class="export-buttons">
               <button type="button" class="btn" id="exportTest" ${busy ? "disabled" : ""}><i class="ph ph-plugs-connected" aria-hidden="true"></i> Test connection</button>
+              <button type="button" class="btn" id="exportSend" ${busy || !config.enabled ? "disabled" : ""}><i class="ph ph-paper-plane-tilt" aria-hidden="true"></i> Send snapshot now</button>
               <button type="submit" class="btn btn-primary" ${busy ? "disabled" : ""}><i class="ph ph-floppy-disk" aria-hidden="true"></i> Save configuration</button>
             </div>
             <span id="exportFeedback" class="export-feedback" data-kind="${messageKind}" role="status" aria-live="polite">${U.escapeHtml(message)}</span>
@@ -75,7 +76,7 @@ function render() {
 
         <aside class="export-summary" aria-labelledby="export-summary-heading">
           <h3 id="export-summary-heading">Snapshot contents</h3>
-          <p>Each update includes:</p>
+          <p>Each full snapshot includes:</p>
           <ul>
             <li><i class="ph ph-users-three" aria-hidden="true"></i><span>Account roster and point totals</span></li>
             <li><i class="ph ph-chart-line-up" aria-hidden="true"></i><span>Point history, up to one year</span></li>
@@ -84,7 +85,7 @@ function render() {
           </ul>
           <div class="export-summary-foot">
             <i class="ph ph-arrows-clockwise" aria-hidden="true"></i>
-            <span>Saving sends the first snapshot. Automatic updates follow every 60 seconds when enabled.</span>
+            <span>Saving sends the first snapshot. Later snapshots follow completed runs or a manual send; lightweight heartbeats keep online status current.</span>
           </div>
         </aside>
       </div>
@@ -98,13 +99,28 @@ function render() {
     port: U.$("#exportPort", root).value.trim(),
     apiToken: U.$("#exportToken", root).value,
   });
-  const setBusy = (on) => root.querySelectorAll("#exportTest, #exportForm button[type=submit]").forEach((button) => { button.disabled = on; });
+  const setBusy = (on) => root.querySelectorAll("#exportTest, #exportSend, #exportForm button[type=submit]").forEach((button) => { button.disabled = on || (button.id === "exportSend" && !config.enabled); });
   U.$("#exportTest", root).addEventListener("click", async () => {
     const submitted = values();
     busy = true; setBusy(true);
     try {
       const result = await api.testClusterExport(submitted);
       message = result.message || "Connection verified."; messageKind = "success";
+    } catch (error) {
+      message = error.message; messageKind = "error";
+    } finally { busy = false; setBusy(false); renderFeedback(); }
+  });
+  U.$("#exportSend", root).addEventListener("click", async () => {
+    busy = true; setBusy(true);
+    try {
+      const result = await api.sendClusterSnapshot();
+      if (result.approvalRequired) {
+        message = "Snapshot sent. This cluster is waiting for approval in Rewards Central.";
+        messageKind = "success";
+      } else {
+        message = "Snapshot sent to Rewards Central.";
+        messageKind = "success";
+      }
     } catch (error) {
       message = error.message; messageKind = "error";
     } finally { busy = false; setBusy(false); renderFeedback(); }
