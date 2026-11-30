@@ -149,12 +149,67 @@ function readBody(req, limit = 10_000_000) {
   });
 }
 function dashboardData() {
-  const clusters = getApprovedClusters.all().map((row) => ({ ...row, payload: JSON.parse(row.payload || "{}") }));
+  const now = Date.now();
+  const clusters = getApprovedClusters.all().map((row) => {
+    const payload = JSON.parse(row.payload || "{}");
+    const age = now - Date.parse(row.receivedAt || "");
+    return { ...row, payload, online: Number.isFinite(age) && age < 180_000, lastSeenMinutes: Number.isFinite(age) ? Math.max(0, Math.floor(age / 60_000)) : null };
+  });
   const pendingClusters = getPendingClusters.all();
-  const accounts = clusters.flatMap((cluster) => (cluster.payload.accounts || []).map((account) => ({ ...account, cluster: cluster.name })));
+  const accounts = clusters.flatMap((cluster) => (cluster.payload.accounts || []).map((account) => ({ ...account, cluster: cluster.name, clusterId: cluster.id, clusterOnline: cluster.online })));
   const points = accounts.reduce((sum, account) => sum + (Number(account.lastPoints) || 0), 0);
-  const gainedToday = accounts.reduce((sum, account) => sum + (Number(account.lastGained) || 0), 0);
-  return { clusters, pendingClusters, accounts, totals: { clusters: clusters.length, pending: pendingClusters.length, accounts: accounts.length, points, gainedToday } };
+  const statusCounts = { success: 0, error: 0, running: 0, other: 0 };
+  for (const account of accounts) {
+    const status = String(account.status || "").toLowerCase();
+    if (/running|started|in.progress/.test(status)) statusCounts.running++;
+    else if (/error|fail/.test(status) || (account.lastError && !/success|complete/.test(String(account.lastOutcome || "").toLowerCase()))) statusCounts.error++;
+    else if (/success|complete/.test(status) || /success|complete/.test(String(account.lastOutcome || "").toLowerCase())) statusCounts.success++;
+    else statusCounts.other++;
+  }
+  const dayKey = (at, resetHour = 8) => {
+    const parsed = Date.parse(at);
+    return new Date((Number.isFinite(parsed) ? parsed : now) - Number(resetHour) * 3600_000).toISOString().slice(0, 10);
+  };
+  const shiftDay = (day, offset) => { const date = new Date(`${day}T12:00:00.000Z`); date.setUTCDate(date.getUTCDate() + offset); return date.toISOString().slice(0, 10); };
+  const historyByCluster = new Map(clusters.map((cluster) => [cluster.id, new Map(Object.entries(cluster.payload.activityDays || {}).map(([email, days]) => [email.trim().toLowerCase(), Array.isArray(days) ? [...days].sort((a, b) => String(b.day || "").localeCompare(String(a.day || ""))) : []]))]));
+  const dayEntries = (cluster, email) => historyByCluster.get(cluster.id)?.get(String(email || "").trim().toLowerCase()) || [];
+  let todayGains = 0;
+  let yesterdayGains = 0;
+  const currentDays = clusters.map((cluster) => cluster.payload.rewardsDayKey || dayKey(cluster.receivedAt || new Date(now).toISOString(), cluster.payload.activityResetHourUtc ?? 8));
+  const today = currentDays.sort().at(-1) || dayKey(new Date(now).toISOString());
+  for (const cluster of clusters) {
+    const clusterToday = cluster.payload.rewardsDayKey || dayKey(cluster.receivedAt || new Date(now).toISOString(), cluster.payload.activityResetHourUtc ?? 8);
+    for (const account of cluster.payload.accounts || []) {
+      for (const entry of dayEntries(cluster, account.email)) {
+        if (entry.day === clusterToday) todayGains += Number(entry.points?.gained) || 0;
+        if (entry.day === shiftDay(clusterToday, -1)) yesterdayGains += Number(entry.points?.gained) || 0;
+      }
+    }
+  }
+  const pointHistory = [];
+  for (let ago = 29; ago >= 0; ago--) {
+    const day = shiftDay(today, -ago);
+    let dailyPoints = 0;
+    let hasHistory = false;
+    for (const cluster of clusters) {
+      const clusterToday = cluster.payload.rewardsDayKey || dayKey(cluster.receivedAt, cluster.payload.activityResetHourUtc ?? 8);
+      for (const account of cluster.payload.accounts || []) {
+        const entry = dayEntries(cluster, account.email).find((row) => row.day <= day && row.points?.balanceEnd != null);
+        const balance = entry?.points?.balanceEnd == null ? NaN : Number(entry.points.balanceEnd);
+        if (Number.isFinite(balance)) { dailyPoints += balance; hasHistory = true; }
+        else if (!entry && day === clusterToday && account.lastPoints != null && Number.isFinite(Number(account.lastPoints))) { dailyPoints += Number(account.lastPoints); hasHistory = true; }
+      }
+    }
+    pointHistory.push({ day, points: hasHistory ? dailyPoints : null });
+  }
+  return {
+    clusters, pendingClusters, accounts, pointHistory,
+    totals: {
+      clusters: clusters.length, pending: pendingClusters.length, online: clusters.filter((cluster) => cluster.online).length,
+      offline: clusters.filter((cluster) => !cluster.online).length, accounts: accounts.length, points,
+      todayGains, yesterdayGains, statusCounts,
+    },
+  };
 }
 
 function receiveClusterSnapshot(body, receivedAt) {
@@ -257,7 +312,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.status, result.body);
     } catch (error) { return json(res, 400, { error: error.message }); }
   }
-  const loginFiles = new Set(["/login", "/login.css", "/login.js"]);
+  const loginFiles = new Set(["/login", "/login.css", "/login.js", "/favicon.svg"]);
   if (loginFiles.has(pathname)) {
     if (webSession(req)) {
       res.writeHead(302, { ...securityHeaders(), Location: "/", "Cache-Control": "no-store" });
@@ -330,7 +385,7 @@ const server = http.createServer(async (req, res) => {
   const filePath = path.join(PUBLIC_DIR, file);
   fs.readFile(filePath, (error, content) => {
     if (error) return json(res, 404, { error: "Not found." });
-    const type = file.endsWith(".css") ? "text/css; charset=utf-8" : file.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8";
+    const type = file.endsWith(".css") ? "text/css; charset=utf-8" : file.endsWith(".js") ? "text/javascript; charset=utf-8" : file.endsWith(".svg") ? "image/svg+xml" : "text/html; charset=utf-8";
     res.writeHead(200, { ...securityHeaders(), "Content-Type": type, "Cache-Control": "no-store" }); res.end(content);
   });
 });

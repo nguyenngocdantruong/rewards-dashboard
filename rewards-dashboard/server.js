@@ -103,11 +103,15 @@ async function clusterSnapshot() {
   try { apiAccounts = (await client.get("/accounts")).accounts || []; } catch {}
   const histories = store.allAccountHistories({ since: new Date(Date.now() - 365 * 86400000).toISOString() });
   const accounts = mergeAccounts(apiAccounts, store.snapshotAccounts(), histories, store.accountActivities());
+  const activityResetHourUtc = process.env.ACTIVITY_RESET_HOUR_UTC ? Number(process.env.ACTIVITY_RESET_HOUR_UTC) : 8;
+  const rewardsDayKey = new Date(Date.now() - activityResetHourUtc * 3600_000).toISOString().slice(0, 10);
   return {
     schemaVersion: 1,
     clusterId: exportConfig.clusterId,
     clusterName: exportConfig.clusterName || DISPLAY_NAME,
     sentAt: new Date().toISOString(),
+    activityResetHourUtc,
+    rewardsDayKey,
     status: currentState(),
     accounts,
     runs: store.snapshotRuns(100),

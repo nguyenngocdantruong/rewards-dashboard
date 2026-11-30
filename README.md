@@ -17,16 +17,23 @@ A companion dashboard for [microsoft-rewards-script](https://github.com/thenetsk
 - **Theme support** — Includes themes: Nord, Dracula, Catppuccin, Gruvbox, Tokyo Night, and more!
 - **Responsive** - Features a simplified mobile view
 
-## Quick start (Docker)
+## Same-server Docker stack (Rewards Script v4.3.2 + cluster dashboard)
 
-1. On the bot side, enable the Control API — set `API_MODE=true` and `API_TOKEN=<some-long-random-string>` on the `microsoft-rewards-script` service, and expose port `3010`.
+The root `compose.yaml` starts the upstream Rewards Script **v4.3.2** and this cluster dashboard as one Docker project. The dashboard connects to the bot's Control API over the private Compose network; port `3010` is not published on the host. Persistent script config/sessions are in `bot-config/` and `bot-sessions/`, and dashboard history is in a named Docker volume.
+
+```bash
+cp .env.example .env
+# Set API_TOKEN to a long random value.
+# Add the Rewards Script account variables (ACCOUNT_1_EMAIL, etc.) described in the upstream v4.3.2 README.
+docker compose up -d --build
+```
+
+Open `http://<host-ip>:8890`. The cluster dashboard does not require a browser login. `RUN_ON_START` is false so the bot will not begin running tasks on deployment; start it from the dashboard or configure the upstream schedule when ready. The API token is shared only between the script and dashboard.
+
+To run only a cluster dashboard against a bot installed elsewhere, use `compose.cluster.yaml` with `.env.cluster` as described below.
 
 > [!CAUTION]
-> These script-side permissions are optional: `API_ALLOW_CONFIG_WRITE=true` allows config changes, `API_ALLOW_CONFIG_REVEAL=true` allows revealing sensitive config values, and `API_ALLOW_SCHEDULE_WRITE=true` allows changing the bot-container schedule. Enable only the capabilities you need; these flags are not required to start the dashboard.
-
-2. Review this repo's `compose.yaml` and set `CONTROL_API_TOKEN` (in a `.env` file next to it) to that same token.
-3. Build and start the container: `docker compose up -d`.
-4. Visit the dash at `http://<host-ip>:8890`.
+> The dashboard can edit and reveal the bot's config and change its schedule. The Compose stack enables the matching Control API permissions so those dashboard controls work. Keep the API token private.
 
 ## Multi-cluster setup (two separate deployments)
 
@@ -38,7 +45,7 @@ The cluster dashboard and central dashboard are separate Docker projects. Put th
 
 ```bash
 cp cluster.env.example .env.cluster
-# Edit .env.cluster: set CONTROL_API_URL, CONTROL_API_TOKEN, and dashboard login.
+# Edit .env.cluster: set CONTROL_API_URL and CONTROL_API_TOKEN.
 docker compose --env-file .env.cluster -f compose.cluster.yaml up -d --build
 ```
 
@@ -49,7 +56,7 @@ Open **Cluster sync** in the cluster dashboard and enter:
 - **Port**: leave empty for the HTTPS tunnel/default port, or enter the private backend port when using HTTP directly.
 - **Backend API token**: the `AGGREGATOR_API_TOKEN` configured on the central server.
 
-Press **Test connection** before **Save configuration**. A successful save starts an immediate snapshot, followed by updates every 60 seconds. Each snapshot includes the account roster, current and last-run points, point history (up to one year), recent runs, task results, and 30-day activity summaries. The sender retries on its next interval if the central API is unreachable.
+Press **Test connection** before **Save configuration**. A successful save starts an immediate snapshot, followed by updates every 60 seconds. Each snapshot includes the account roster, current and last-run points, recent runs, task results, and daily activity/balance summaries for the last 30 Rewards days. The sender retries on its next interval if the central API is unreachable.
 
 Each cluster dashboard keeps a stable **Cluster ID** in its local configuration. Keep that ID when changing the cluster name so the central dashboard updates the same cluster. To reserve a cluster in Rewards Central first, register it there and paste its ID into the sender's Cluster ID field.
 
@@ -77,7 +84,7 @@ The receiver offers:
 | `POST` | `/api/login` | Validate dashboard username/password and start a browser session. |
 | `POST` | `/api/logout` | End the current browser session. |
 | `GET` | `/api/session` | Return the current browser session status. |
-| `GET` | `/api/dashboard` | Read the combined cluster, account, points, and task data. Requires a browser session. |
+| `GET` | `/api/dashboard` | Read combined cluster/account data, online state, daily gains, account status counts, and point history. Requires a browser session. |
 | `GET` | `/api/cluster/{name}` | Read one cluster snapshot. Requires a browser session. |
 | `POST` | `/api/clusters` | Register a pending cluster; optionally provide its stable `clusterId`. Requires a browser session. |
 | `PATCH` | `/api/clusters/{id}` | Change a cluster's display name. Requires a browser session. |
@@ -88,6 +95,8 @@ The receiver offers:
 The central dashboard and its REST receiver store account emails and activity details. Keep the API token private, use HTTPS when sending over the public internet, and set dashboard login credentials before exposing the web UI.
 
 The central sign-in page rate-limits failed attempts and redirects unauthenticated browser visits to `/login`. A container restart clears active sessions; sign in again with the same credentials from `.env`.
+
+Rewards Central shows each cluster's last-seen online state (offline after three minutes without a snapshot), today's and yesterday's Rewards-day gains, and a combined point-balance chart for 7 or 30 days. It also summarizes account outcomes and supports email search, status filtering, sorting by points or last run, a 15-second auto-refresh toggle, error-detail tooltips, and expand/collapse all clusters. Daily gains and history use the activity summaries sent with cluster snapshots; the chart fills in as those snapshots arrive.
 
 New cluster IDs appear under **Awaiting approval**. Their account details are not stored or included in combined totals until approved. Existing clusters are kept approved during the database migration. Rewards Central can register a pending cluster, rename an existing cluster, approve a new cluster, and delete/revoke a cluster ID.
 
@@ -123,11 +132,9 @@ npm start                 # http://localhost:8890
 ```
 
 ## Authentication
-Dashboard login protection is configured separately with `DASHBOARD_USERNAME`
-and `DASHBOARD_PASSWORD`. Basic authentication is enabled only when both values
-are non-empty. Leave either one empty to open the dashboard without a browser
-login prompt. This does not disable authentication between the dashboard and the
-Control API; `CONTROL_API_TOKEN` still needs to match the API's `API_TOKEN`.
+The cluster dashboard does not require browser login. Its connection to the
+Rewards Script Control API still uses `CONTROL_API_TOKEN`, which must match the
+API's `API_TOKEN` when the Control API requires a token.
 
 
 ## Optional API flags
@@ -181,8 +188,6 @@ Above the tabs, a control strip is always visible: **Start**, **Stop**, **Restar
 | --------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `CONTROL_API_URL`     | `http://microsoft-rewards-script:3010` | Where the Control API listens                                                             |
 | `CONTROL_API_TOKEN`   | -                                      | Bearer token sent to the Control API; must match the API's `API_TOKEN`                    |
-| `DASHBOARD_USERNAME`  | -                                      | Optional Basic-auth username; auth is enabled only when username and password are set     |
-| `DASHBOARD_PASSWORD`  | -                                      | Optional Basic-auth password; leave either dashboard credential empty to disable login    |
 | `PORT`                | `8890`                                 |                                                                                           |
 | `TZ`                  | `UTC`                                  | Buckets points into days - set it                                                         |
 | `DASHBOARD_TITLE`     | `Microsoft Rewards`                    | Header title                                                                              |
@@ -197,8 +202,6 @@ Above the tabs, a control strip is always visible: **Start**, **Stop**, **Restar
 **"Control API unreachable"** - the dashboard can't open a TCP connection. Check `CONTROL_API_URL`. In Docker, `localhost` means the dashboard's own container: use the API's service name, or `host.docker.internal` with `extra_hosts`.
 
 **"Control API rejected our token"** - `CONTROL_API_TOKEN` ≠ `API_TOKEN`.
-
-**Browser login prompt does not appear** - both `DASHBOARD_USERNAME` and `DASHBOARD_PASSWORD` must be non-empty. Authentication is intentionally disabled when either value is empty.
 
 **Saving config returns 403** - the API was started without `API_ALLOW_CONFIG_WRITE=true`.
 

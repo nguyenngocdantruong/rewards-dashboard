@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0d1117">
   <meta name="robots" content="noindex,nofollow">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>Rewards Central</title>
   <style>
     :root {
@@ -61,17 +62,17 @@
       background: var(--surface);
     }
     .brand { display: flex; align-items: center; gap: 11px; font-weight: 650; letter-spacing: -.02em; }
-    .brand-mark { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #40556c; color: var(--blue); font: 650 13px var(--mono); }
+    .brand-mark { display: grid; width: 32px; height: 32px; place-items: center; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-alt); color: var(--blue); font: 650 13px var(--mono); }
     .brand small { display: block; color: var(--muted); font-size: 12px; font-weight: 450; letter-spacing: .02em; }
     .topbar-actions, .connection { display: flex; align-items: center; gap: 12px; }
     .connection { color: var(--muted); font-size: 12px; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
     .dot.offline { background: var(--red); }
 
-    .page { width: min(1420px, 100%); margin: 0 auto; padding: 34px 26px 72px; }
-    .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
+    .page { width: min(1420px, 100%); margin: 0 auto; padding: 42px 26px 72px; }
+    .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
     h1, h2, h3, p { margin-top: 0; }
-    h1 { margin-bottom: 5px; font-size: 25px; line-height: 1.2; letter-spacing: -.035em; }
+    h1 { margin-bottom: 7px; font-size: clamp(26px, 3vw, 32px); line-height: 1.15; letter-spacing: -.04em; }
     .page-head p { max-width: 66ch; margin-bottom: 0; color: var(--muted); }
     .page-tools { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
     .updated { color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
@@ -105,13 +106,39 @@
     .button-approve:hover { border-color: var(--green); background: #1a3423; }
     .button-small { min-height: 30px; padding: 0 9px; font-size: 12px; }
 
-    .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin-bottom: 34px; border: 1px solid var(--border); background: var(--border); }
-    .metric { min-height: 96px; padding: 14px 17px; background: var(--surface); }
-    .metric-label { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
-    .metric-value { display: block; margin-top: 8px; font: 600 23px/1.1 var(--mono); letter-spacing: -.035em; }
-    .metric-pending .metric-value { color: var(--amber); }
+    .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin-bottom: 30px; border: 1px solid var(--border); background: var(--border); }
+    .metric { min-height: 104px; padding: 16px 18px; background: var(--surface); }
+    .metric-label { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .075em; text-transform: uppercase; }
+    .metric-value { display: block; margin-top: 11px; font: 600 25px/1.1 var(--mono); letter-spacing: -.025em; }
+    .metric-note { display: block; margin-top: 5px; color: var(--muted); font-size: 14px; }
+    .history-panel, .status-panel { margin: 30px 0; padding: 18px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+    .history-head, .status-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    .history-head h2, .status-head h2 { margin: 0; font-size: 15px; }
+    .range-switch, .status-counts { display: flex; align-items: center; gap: 7px; }
+    .range-button { min-width: 46px; min-height: 30px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-alt); color: var(--muted); cursor: pointer; }
+    .range-button[aria-pressed="true"] { border-color: var(--blue); color: var(--text); }
+    .point-chart { width: 100%; height: auto; overflow: visible; }
+    .chart-grid { stroke: var(--border); stroke-width: 1; }
+    .chart-line { fill: none; stroke: var(--blue); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .chart-point { fill: var(--canvas); stroke: var(--blue); stroke-width: 2.5; cursor: crosshair; }
+    .chart-label { fill: var(--muted); font: 12px var(--sans); }
+    .history-empty { margin: 0; padding: 24px 8px; color: var(--muted); text-align: center; }
+    .status-count { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 20px; color: var(--muted); font-size: 13px; }
+    .status-count b { color: var(--text); font-family: var(--mono); }
+    .status-count.success { border-color: #326b42; color: #75d990; }
+    .status-count.error { border-color: #69383b; color: #ff9e98; }
+    .status-count.running { border-color: #40556c; color: var(--blue); }
+    .online-badge { display: inline-flex; align-items: center; gap: 6px; margin-left: 9px; color: var(--muted); font: 12px var(--sans); }
+    .online-badge::before { width: 7px; height: 7px; border-radius: 50%; background: var(--red); content: ""; }
+    .online-badge.online::before { background: var(--green); }
+    .data-controls { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(150px, auto) minmax(190px, auto) auto; align-items: end; gap: 10px; padding: 14px 0; }
+    .control-field { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+    .control-field input, .control-field select { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); }
+    .error-detail { position: relative; display: inline-grid; width: 20px; height: 20px; place-items: center; margin-left: 6px; border: 1px solid #69383b; border-radius: 50%; color: #ff9e98; cursor: help; font-size: 12px; vertical-align: middle; }
+    .error-detail::after { position: absolute; z-index: 7; right: 0; bottom: calc(100% + 8px); width: min(320px, 78vw); padding: 9px 11px; border: 1px solid #69383b; border-radius: 7px; background: #211719; color: #ffd5d2; content: attr(data-error); font-size: 13px; font-weight: 400; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; opacity: 0; pointer-events: none; }
+    .error-detail:hover::after, .error-detail:focus::after { opacity: 1; }
 
-    .section { margin-top: 30px; }
+    .section { margin-top: 34px; }
     .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
     .section-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
     .section-count { color: var(--muted); font: 12px var(--mono); }
@@ -150,14 +177,16 @@
     .pending-note::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--amber); }
 
     .cluster-list { border-top: 1px solid var(--border); }
-    .cluster { border-bottom: 1px solid var(--border); }
-    .cluster summary { display: grid; grid-template-columns: minmax(220px, 1.4fr) repeat(3, minmax(100px, .6fr)) 20px; align-items: center; gap: 18px; min-height: 72px; padding: 12px 10px; list-style: none; cursor: pointer; }
+    .cluster { border-bottom: 1px solid var(--border); background: transparent; }
+    .cluster[open] { background: var(--surface); }
+    .cluster summary { display: grid; grid-template-columns: minmax(220px, 1.4fr) minmax(400px, 1.8fr) 20px; align-items: center; gap: 18px; min-height: 76px; padding: 12px 10px; list-style: none; cursor: pointer; }
     .cluster summary::-webkit-details-marker { display: none; }
-    .cluster summary:hover { background: var(--surface); }
+    .cluster summary:hover { background: var(--hover); }
     .cluster-name { font-weight: 620; overflow-wrap: anywhere; }
     .cluster-meta { margin-top: 3px; color: var(--muted); font: 12px var(--mono); }
     .cluster-stat label { display: block; color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
     .cluster-stat strong { display: block; margin-top: 3px; font: 12px var(--mono); }
+    .cluster-summary-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
     .chevron { color: var(--muted); font-size: 16px; transition: transform 160ms ease; }
     .cluster[open] .chevron { transform: rotate(90deg); }
     .cluster-body { border-top: 1px solid var(--border); background: #10161d; }
@@ -185,7 +214,11 @@
     .notice { margin: 16px 0 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12px; }
     .notice[data-kind="error"] { border-color: #69383b; background: var(--red-bg); color: #ff9e98; }
     .notice[data-kind="success"] { border-color: #326b42; background: var(--green-bg); color: #75d990; }
-    .foot { margin-top: 18px; color: var(--muted); font-size: 12px; }
+    .field-label { display: flex; align-items: center; gap: 7px; }
+    .help-tip { position: relative; display: inline-flex; }
+    .help-tip button { display: grid; width: 18px; height: 18px; place-items: center; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: transparent; color: var(--muted); font: 600 12px var(--sans); cursor: help; }
+    .help-tip [role="tooltip"] { position: absolute; z-index: 8; left: 50%; bottom: calc(100% + 9px); width: 260px; padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: 7px; background: #202832; color: var(--text); font-size: 12px; font-weight: 400; line-height: 1.45; opacity: 0; pointer-events: none; transform: translate(-50%, 3px); transition: opacity 120ms ease, transform 120ms ease; }
+    .help-tip:hover [role="tooltip"], .help-tip:focus-within [role="tooltip"] { opacity: 1; transform: translate(-50%, 0); }
 
     @media (max-width: 900px) {
       .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -201,11 +234,16 @@
       .page-head { align-items: flex-start; flex-direction: column; gap: 14px; margin-bottom: 20px; }
       .page-tools { justify-content: flex-start; }
       .updated { white-space: normal; }
-      .metrics { display: flex; flex-wrap: wrap; margin-bottom: 27px; }
-      .metric { flex: 1 1 calc(50% - 1px); min-width: 0; }
-      #metricGains { flex-basis: 100%; }
-      .metric { min-height: 82px; padding: 12px; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-bottom: 27px; }
+      #metricYesterday { grid-column: 1 / -1; }
+      .metric { min-height: 94px; padding: 12px; }
       .metric-value { font-size: 20px; }
+      .history-panel, .status-panel { padding: 14px 11px; }
+      .history-head, .status-head { align-items: flex-start; }
+      .status-head { flex-direction: column; }
+      .status-counts { flex-wrap: wrap; }
+      .data-controls { grid-template-columns: 1fr 1fr; }
+      .control-search { grid-column: 1 / -1; }
       .section-head { align-items: flex-start; }
       .editor { padding: 15px; }
       .editor-form { grid-template-columns: minmax(0, 1fr); }
@@ -213,8 +251,10 @@
       .pending-row { grid-template-columns: minmax(0, 1fr) auto; gap: 9px 12px; padding: 13px 4px; }
       .pending-id { grid-column: 1; }
       .pending-actions { grid-column: 1 / -1; justify-content: flex-start; }
-      .cluster summary { grid-template-columns: minmax(0, 1fr) 20px; gap: 6px 10px; padding: 12px 4px; }
-      .cluster-stat { display: none; }
+      .cluster summary { grid-template-columns: minmax(0, 1fr) 20px; gap: 10px; padding: 13px 4px; }
+      .cluster-summary-stats { grid-column: 1 / -1; grid-row: 2; gap: 8px; padding-top: 5px; border-top: 1px solid var(--border); }
+      .cluster-stat label { font-size: 10px; letter-spacing: .045em; }
+      .cluster-stat strong { font-size: 12px; }
       .chevron { grid-column: 2; grid-row: 1; }
       .cluster-body { margin-inline: -4px; }
       .cluster-toolbar { align-items: flex-start; flex-direction: column; padding-inline: 8px; }
@@ -223,7 +263,7 @@
       .table-wrap { overflow: visible; }
       table { min-width: 0; }
       thead { display: none; }
-      tbody tr { display: grid; grid-template-columns: 1fr 1fr; padding: 8px; }
+      tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 8px; border-bottom: 1px solid var(--border); }
       tbody td { display: flex; min-width: 0; flex-direction: column; gap: 3px; padding: 7px 3px; border: 0; overflow-wrap: anywhere; }
       tbody td:nth-child(1) { grid-column: 1 / -1; }
       tbody td:nth-child(1)::before { content: "Account"; }
@@ -235,7 +275,11 @@
       tbody td:nth-child(7) { grid-column: 1 / -1; }
       tbody td:nth-child(7)::before { content: "Last run"; }
       tbody td::before { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
+      tbody td:nth-child(1) { font-weight: 600; }
       .task-list { max-width: none; }
+      .task { align-items: flex-start; flex-direction: column; gap: 2px; }
+      .help-tip [role="tooltip"] { left: 0; transform: translate(0, 3px); }
+      .help-tip:hover [role="tooltip"], .help-tip:focus-within [role="tooltip"] { transform: translate(0, 0); }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
   </style>
@@ -254,18 +298,28 @@
       <div><h1>Cluster operations</h1><p>Review connected Rewards servers, manage their names, and decide which new clusters can send account data.</p></div>
       <div class="page-tools">
         <span id="updated" class="updated">Waiting for first refresh</span>
+        <button id="autoRefresh" class="button" type="button" aria-pressed="true">Auto refresh: On</button>
         <button id="refresh" class="button" type="button">Refresh</button>
         <button id="addCluster" class="button button-primary" type="button">Register cluster</button>
       </div>
     </div>
 
     <div class="metrics" aria-label="Combined totals">
-      <div class="metric"><div class="metric-label">Approved clusters</div><strong id="totalClusters" class="metric-value">—</strong></div>
-      <div class="metric metric-pending"><div class="metric-label">Awaiting approval</div><strong id="totalPending" class="metric-value">—</strong></div>
-      <div class="metric"><div class="metric-label">Accounts</div><strong id="totalAccounts" class="metric-value">—</strong></div>
-      <div class="metric"><div class="metric-label">Current points</div><strong id="totalPoints" class="metric-value">—</strong></div>
-      <div id="metricGains" class="metric"><div class="metric-label">Last run gains</div><strong id="totalGains" class="metric-value">—</strong></div>
+      <div class="metric"><div class="metric-label">Clusters</div><strong id="totalClusters" class="metric-value">–</strong><small id="clusterBreakdown" class="metric-note">– approved · – pending</small></div>
+      <div class="metric"><div class="metric-label">Accounts</div><strong id="totalAccounts" class="metric-value">–</strong></div>
+      <div class="metric"><div class="metric-label">Current points</div><strong id="totalPoints" class="metric-value">–</strong></div>
+      <div class="metric"><div class="metric-label">Today gains</div><strong id="todayGains" class="metric-value">–</strong></div>
+      <div id="metricYesterday" class="metric"><div class="metric-label">Yesterday gains</div><strong id="yesterdayGains" class="metric-value">–</strong></div>
     </div>
+
+    <section class="history-panel" aria-labelledby="historyTitle">
+      <div class="history-head"><h2 id="historyTitle">Point history</h2><div class="range-switch" role="group" aria-label="Point history range"><button class="range-button" type="button" data-days="7" aria-pressed="false">7 days</button><button class="range-button" type="button" data-days="30" aria-pressed="true">30 days</button></div></div>
+      <div id="historyChart" role="img" aria-label="Combined points over the last 30 Rewards days"></div>
+    </section>
+
+    <section class="status-panel" aria-labelledby="accountStatusTitle">
+      <div class="status-head"><h2 id="accountStatusTitle">Account status</h2><div id="accountStatusCounts" class="status-counts" aria-live="polite"></div></div>
+    </section>
 
     <section id="clusterEditor" class="editor" aria-labelledby="editorTitle" hidden>
       <div class="editor-head">
@@ -274,7 +328,7 @@
       </div>
       <form id="clusterForm" class="editor-form">
         <label class="field">Cluster name<input id="clusterName" maxlength="120" required placeholder="e.g. home-server"></label>
-        <label id="clusterIdField" class="field">Cluster ID <input id="clusterId" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Leave blank to generate one"><small>Use the sender’s existing ID to register a cluster before its first snapshot.</small></label>
+        <div id="clusterIdField" class="field"><span class="field-label"><label for="clusterId">Cluster ID</label><span class="help-tip"><button type="button" aria-label="Cluster ID help" aria-describedby="clusterIdHelp">i</button><span id="clusterIdHelp" role="tooltip">Use the sender’s existing ID to register a cluster before its first snapshot.</span></span></span><input id="clusterId" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Leave blank to generate one"></div>
         <div class="editor-actions"><button id="saveCluster" class="button button-primary" type="submit">Create pending cluster</button><button id="cancelEditor" class="button" type="button">Cancel</button></div>
       </form>
       <div id="editorResult" class="editor-result" role="status" aria-live="polite" hidden></div>
@@ -289,9 +343,14 @@
     </section>
 
     <section class="section" aria-labelledby="clustersTitle">
-      <div class="section-head"><h2 id="clustersTitle" class="section-title">Approved clusters</h2><span id="snapshotCount" class="section-count">—</span></div>
+      <div class="section-head"><h2 id="clustersTitle" class="section-title">Approved clusters</h2><span id="snapshotCount" class="section-count">–</span></div>
+      <div class="data-controls">
+        <label class="control-field control-search">Search account email<input id="accountSearch" type="search" placeholder="name@example.com" autocomplete="off"></label>
+        <label class="control-field">Filter status<select id="statusFilter"><option value="all">All statuses</option><option value="success">Success</option><option value="error">Error</option><option value="running">Running</option><option value="other">Other</option></select></label>
+        <label class="control-field">Sort accounts<select id="accountSort"><option value="points">Highest points</option><option value="lastRun">Most recent run</option></select></label>
+        <button id="toggleAll" class="button" type="button">Expand all</button>
+      </div>
       <div id="clusters" class="cluster-list"><div class="empty"><strong>Loading clusters</strong>Receiving the latest snapshot state.</div></div>
-      <p class="foot">Snapshots refresh every 15 seconds. Deleting a cluster revokes its ID, so future snapshots from that sender are rejected.</p>
     </section>
     <div id="error" class="notice" data-kind="error" role="alert" hidden></div>
   </main>
@@ -302,6 +361,12 @@
     const date = (value) => value ? new Date(value).toLocaleString() : "Awaiting first snapshot";
     const $ = (selector, parent = document) => parent.querySelector(selector);
     let editId = "";
+    let lastDashboardData = "";
+    const expandedClusters = new Set();
+    const expandedTasks = new Set();
+    let selectedHistoryDays = 30;
+    let autoRefreshEnabled = true;
+    let loading = false;
 
     async function request(url, options = {}) {
       const response = await fetch(url, { cache: "no-store", ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
@@ -311,12 +376,24 @@
       return data;
     }
 
+    function accountStatus(account) {
+      const status = String(account.status || "").toLowerCase();
+      const outcome = String(account.lastOutcome || "").toLowerCase();
+      if (/running|started|in.progress/.test(status)) return "running";
+      if (/error|fail/.test(status) || (account.lastError && !/success|complete/.test(outcome))) return "error";
+      if (/success|complete/.test(status) || /success|complete/.test(outcome)) return "success";
+      return "other";
+    }
+
     function accountRow(account) {
       const activities = Array.isArray(account.activities) ? account.activities : [];
+      const kind = accountStatus(account);
+      const errorMessage = account.lastError || account.lastOutcome || account.status || "Account reported an error.";
+      const errorTip = kind === "error" ? `<span class="error-detail" tabindex="0" role="img" aria-label="Error details: ${esc(errorMessage)}" title="${esc(errorMessage)}" data-error="${esc(errorMessage)}">!</span>` : "";
       const taskHtml = activities.length
-        ? `<details class="tasks"><summary>${activities.length} tasks</summary><div class="task-list">${activities.map((task) => `<div class="task"><span>${esc(task.title || task.activity || "Task")}</span><b>${esc(task.status || "unknown")}${task.pointsGained != null ? ` · ${fmt(task.pointsGained)} pts` : ""}</b></div>`).join("")}</div></details>`
-        : "—";
-      return `<tr><td>${esc(account.email)}</td><td>${esc(account.cluster)}</td><td class="mono">${fmt(account.lastPoints)}</td><td class="mono">${account.lastGained == null ? "—" : `+${fmt(account.lastGained)}`}</td><td><span class="status ${esc(account.status)}">${esc(account.status || "unknown")}</span></td><td>${taskHtml}</td><td class="mono">${esc(date(account.lastEndAt))}</td></tr>`;
+        ? `<details class="tasks" data-task-key="${esc(`${account.cluster || ""}:${account.email || ""}`)}" ${expandedTasks.has(`${account.cluster || ""}:${account.email || ""}`) ? "open" : ""}><summary>${activities.length} tasks</summary><div class="task-list">${activities.map((task) => `<div class="task"><span>${esc(task.title || task.activity || "Task")}</span><b>${esc(task.status || "unknown")}${task.pointsGained != null ? ` · ${fmt(task.pointsGained)} pts` : ""}</b></div>`).join("")}</div></details>`
+        : "–";
+      return `<tr><td>${esc(account.email)}</td><td>${esc(account.cluster)}</td><td class="mono">${fmt(account.lastPoints)}</td><td class="mono">${account.lastGained == null ? "–" : `+${fmt(account.lastGained)}`}</td><td><span class="status ${kind}">${esc(account.status || "unknown")}</span>${errorTip}</td><td>${taskHtml}</td><td class="mono">${esc(date(account.lastEndAt))}</td></tr>`;
     }
 
     function renderPending(items) {
@@ -336,39 +413,123 @@
       const host = $("#clusters");
       if (!clusters.length) {
         host.innerHTML = `<div class="empty"><strong>No approved clusters yet</strong>Register a cluster or approve one after its first snapshot arrives.</div>`;
+        updateToggleAllLabel();
         return;
       }
-      host.innerHTML = clusters.map((cluster) => {
+      const query = $("#accountSearch").value.trim().toLowerCase();
+      const statusFilter = $("#statusFilter").value;
+      const sortBy = $("#accountSort").value;
+      let filteredCount = 0;
+      const html = clusters.map((cluster) => {
         const payload = cluster.payload || {};
-        const accounts = Array.isArray(payload.accounts) ? payload.accounts : [];
+        const allAccounts = Array.isArray(payload.accounts) ? payload.accounts : [];
+        const accounts = allAccounts.filter((account) => (!query || String(account.email || "").toLowerCase().includes(query)) && (statusFilter === "all" || accountStatus(account) === statusFilter));
+        if ((query || statusFilter !== "all") && !accounts.length) return "";
+        filteredCount += accounts.length;
+        accounts.sort((a, b) => sortBy === "lastRun"
+          ? (Date.parse(b.lastEndAt || b.lastStartAt || 0) || 0) - (Date.parse(a.lastEndAt || a.lastStartAt || 0) || 0)
+          : (Number(b.lastPoints) || 0) - (Number(a.lastPoints) || 0));
         const points = accounts.reduce((sum, account) => sum + (Number(account.lastPoints) || 0), 0);
         const gains = accounts.reduce((sum, account) => sum + (Number(account.lastGained) || 0), 0);
-        return `<details class="cluster" data-id="${esc(cluster.id)}">
-          <summary><div><div class="cluster-name">${esc(cluster.name)}</div><div class="cluster-meta">Received ${esc(date(cluster.receivedAt))} · bot ${esc(payload.status?.version || "version unknown")}</div></div>
-            <div class="cluster-stat"><label>Accounts</label><strong>${fmt(accounts.length)}</strong></div><div class="cluster-stat"><label>Current points</label><strong>${fmt(points)}</strong></div><div class="cluster-stat"><label>Recent gains</label><strong>+${fmt(gains)}</strong></div><span class="chevron" aria-hidden="true">›</span></summary>
+        const presence = cluster.online ? "online" : "offline";
+        const seen = cluster.lastSeenMinutes == null ? "No snapshot received" : `Seen ${fmt(cluster.lastSeenMinutes)}m ago`;
+        return `<details class="cluster" data-id="${esc(cluster.id)}" ${expandedClusters.has(cluster.id) ? "open" : ""}>
+          <summary><div><div class="cluster-name">${esc(cluster.name)}<span class="online-badge ${presence}">${presence === "online" ? "Online" : "Offline"}</span></div><div class="cluster-meta">${esc(seen)} · bot ${esc(payload.status?.version || "version unknown")}</div></div>
+            <div class="cluster-summary-stats"><div class="cluster-stat"><label>Accounts</label><strong>${fmt(accounts.length)}</strong></div><div class="cluster-stat"><label>Current points</label><strong>${fmt(points)}</strong></div><div class="cluster-stat"><label>Recent gains</label><strong>+${fmt(gains)}</strong></div></div><span class="chevron" aria-hidden="true">›</span></summary>
           <div class="cluster-body"><div class="cluster-toolbar"><code class="cluster-id">ID · ${esc(cluster.id)}</code><div class="row-actions"><button class="button button-small" type="button" data-action="edit" data-id="${esc(cluster.id)}" data-name="${esc(cluster.name)}">Edit name</button><button class="button button-small button-danger" type="button" data-action="delete" data-id="${esc(cluster.id)}" data-name="${esc(cluster.name)}">Delete cluster</button></div></div>
             <div class="table-wrap"><table><thead><tr><th>Account</th><th>Cluster</th><th>Points</th><th>Last gain</th><th>Status</th><th>Tasks</th><th>Last run</th></tr></thead><tbody>${accounts.length ? accounts.map(accountRow).join("") : '<tr><td colspan="7">No accounts in this snapshot.</td></tr>'}</tbody></table></div>
           </div>
         </details>`;
       }).join("");
+      host.innerHTML = html || `<div class="empty"><strong>No matching accounts</strong>Try a different email or status filter.</div>`;
+      const filterActive = Boolean(query) || statusFilter !== "all";
+      $("#snapshotCount").textContent = `${fmt(filteredCount)}${filterActive ? " matching" : ""} account rows`;
+      updateToggleAllLabel();
+    }
+
+    function renderHistory(history) {
+      const host = $("#historyChart");
+      const rows = (Array.isArray(history) ? history : []).slice(-selectedHistoryDays);
+      const values = rows.map((row) => row.points != null && Number.isFinite(Number(row.points)) ? Number(row.points) : null);
+      const known = values.filter((value) => value != null);
+      host.setAttribute("aria-label", `Combined points over the last ${selectedHistoryDays} Rewards days`);
+      if (!known.length) {
+        host.innerHTML = '<p class="history-empty">Point history will appear as clusters send daily account snapshots.</p>';
+        return;
+      }
+      const width = 840, height = 240, left = 62, right = 18, top = 18, bottom = 36;
+      const min = Math.min(...known), max = Math.max(...known);
+      const span = Math.max(1, max - min);
+      const low = Math.max(0, min - span * .12), high = max + span * .12 || 1;
+      const x = (i) => left + (rows.length < 2 ? (width - left - right) / 2 : i * (width - left - right) / (rows.length - 1));
+      const y = (v) => top + (high - v) * (height - top - bottom) / (high - low || 1);
+      const path = values.map((value, i) => value == null ? "" : `${i === 0 || values[i - 1] == null ? "M" : "L"}${x(i).toFixed(1)},${y(value).toFixed(1)}`).filter(Boolean).join(" ");
+      const lines = [0, 1, 2].map((i) => {
+        const value = high - (high - low) * i / 2;
+        const yy = y(value);
+        return `<line class="chart-grid" x1="${left}" y1="${yy}" x2="${width - right}" y2="${yy}"/><text class="chart-label" x="${left - 9}" y="${yy + 4}" text-anchor="end">${esc(fmt(Math.round(value)))}</text>`;
+      }).join("");
+      const step = Math.max(1, Math.ceil(rows.length / 6));
+      const labels = rows.map((row, i) => i % step === 0 || i === rows.length - 1 ? `<text class="chart-label" x="${x(i)}" y="${height - 8}" text-anchor="middle">${esc(row.day.slice(5))}</text>` : "").join("");
+      const points = rows.map((row, i) => values[i] == null ? "" : `<circle class="chart-point" cx="${x(i)}" cy="${y(values[i])}" r="4" tabindex="0" aria-label="${esc(row.day)}: ${fmt(values[i])} points"><title>${esc(row.day)} · ${fmt(values[i])} points</title></circle>`).join("");
+      host.innerHTML = `<svg class="point-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Combined points over the last ${selectedHistoryDays} Rewards days">${lines}<path class="chart-line" d="${path}"/>${points}${labels}</svg>`;
+    }
+
+    function updateToggleAllLabel() {
+      const clusters = [...$("#clusters").querySelectorAll("details.cluster")];
+      const allOpen = clusters.length > 0 && clusters.every((cluster) => cluster.open);
+      $("#toggleAll").textContent = allOpen ? "Collapse all" : "Expand all";
+      $("#toggleAll").setAttribute("aria-expanded", String(allOpen));
+    }
+
+    function renderStatusSummary(counts = {}) {
+      const labels = [["success", "Success"], ["error", "Error"], ["running", "Running"], ["other", "Other"]];
+      $("#accountStatusCounts").innerHTML = labels.map(([key, label]) => `<span class="status-count ${key}">${label}<b>${fmt(counts[key] || 0)}</b></span>`).join("");
     }
 
     function render(data) {
+      const dashboardData = JSON.stringify(data);
+      if (dashboardData === lastDashboardData) {
+        $("#updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        $("#connection").textContent = "Receiving";
+        $("#connectionDot").classList.remove("offline");
+        $("#error").hidden = true;
+        return;
+      }
+      lastDashboardData = dashboardData;
       $("#totalClusters").textContent = fmt(data.totals.clusters);
-      $("#totalPending").textContent = fmt(data.totals.pending || 0);
+      $("#clusterBreakdown").textContent = `${fmt(data.totals.online)} online · ${fmt(data.totals.offline)} offline`;
       $("#totalAccounts").textContent = fmt(data.totals.accounts);
       $("#totalPoints").textContent = fmt(data.totals.points);
-      $("#totalGains").textContent = `+${fmt(data.totals.gainedToday)}`;
+      $("#todayGains").textContent = `+${fmt(data.totals.todayGains)}`;
+      $("#yesterdayGains").textContent = `+${fmt(data.totals.yesterdayGains)}`;
       $("#snapshotCount").textContent = `${fmt(data.totals.accounts)} account rows`;
       $("#updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
       $("#connection").textContent = "Receiving";
       $("#connectionDot").classList.remove("offline");
       $("#error").hidden = true;
+      renderStatusSummary(data.totals.statusCounts);
+      renderHistory(data.pointHistory);
       renderPending(data.pendingClusters || []);
       renderClusters(data.clusters || []);
     }
 
+    $("#clusters").addEventListener("toggle", (event) => {
+      const details = event.target;
+      if (!details.matches("details.cluster, details.tasks")) return;
+      if (details.matches(".cluster")) {
+        if (details.open) expandedClusters.add(details.dataset.id);
+        else expandedClusters.delete(details.dataset.id);
+      } else {
+        if (details.open) expandedTasks.add(details.dataset.taskKey);
+        else expandedTasks.delete(details.dataset.taskKey);
+      }
+      updateToggleAllLabel();
+    }, true);
+
     async function load() {
+      if (loading) return;
+      loading = true;
       try { render(await request("/api/dashboard")); }
       catch (error) {
         if (error.message === "Your session has expired.") return;
@@ -376,7 +537,7 @@
         $("#connectionDot").classList.add("offline");
         $("#error").textContent = `Could not load cluster data: ${error.message}`;
         $("#error").hidden = false;
-      }
+      } finally { loading = false; }
     }
 
     function showNotice(message, kind = "success") {
@@ -482,9 +643,34 @@
     $("#closeEditor").addEventListener("click", closeEditor);
     $("#cancelEditor").addEventListener("click", closeEditor);
     $("#refresh").addEventListener("click", load);
+    $("#autoRefresh").addEventListener("click", (event) => {
+      autoRefreshEnabled = !autoRefreshEnabled;
+      event.currentTarget.setAttribute("aria-pressed", String(autoRefreshEnabled));
+      event.currentTarget.textContent = `Auto refresh: ${autoRefreshEnabled ? "On" : "Off"}`;
+    });
+    $("#accountSearch").addEventListener("input", () => { if (lastDashboardData) renderClusters(JSON.parse(lastDashboardData).clusters || []); });
+    $("#statusFilter").addEventListener("change", () => { if (lastDashboardData) renderClusters(JSON.parse(lastDashboardData).clusters || []); });
+    $("#accountSort").addEventListener("change", () => { if (lastDashboardData) renderClusters(JSON.parse(lastDashboardData).clusters || []); });
+    $(".range-switch").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-days]");
+      if (!button) return;
+      selectedHistoryDays = Number(button.dataset.days);
+      $(".range-switch").querySelectorAll("button").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+      if (lastDashboardData) renderHistory(JSON.parse(lastDashboardData).pointHistory);
+    });
+    $("#toggleAll").addEventListener("click", () => {
+      const clusters = [...$("#clusters").querySelectorAll("details.cluster")];
+      const shouldOpen = !clusters.every((cluster) => cluster.open);
+      for (const cluster of clusters) {
+        cluster.open = shouldOpen;
+        if (shouldOpen) expandedClusters.add(cluster.dataset.id);
+        else expandedClusters.delete(cluster.dataset.id);
+      }
+      updateToggleAllLabel();
+    });
     $("#logout").addEventListener("click", async () => { try { await fetch("/api/logout", { method: "POST" }); } finally { location.replace("/login"); } });
     load();
-    setInterval(load, 15000);
+    setInterval(() => { if (autoRefreshEnabled && !document.hidden) load(); }, 15000);
   </script>
 </body>
 </html>

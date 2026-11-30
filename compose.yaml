@@ -1,25 +1,25 @@
 services:
   microsoft-rewards-script:
-    image: ghcr.io/thenetsky/microsoft-rewards-script:latest
+    image: ghcr.io/thenetsky/microsoft-rewards-script:4.3.2
     container_name: microsoft-rewards-script
     restart: unless-stopped
     env_file:
-      - C:/Users/dantruong/Documents/Codex/rewards-dashboard/.env
+      - .env
     environment:
-      TZ: "Asia/Ho_Chi_Minh"
-      NODE_ENV: "production"
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      NODE_ENV: production
       RUN_ON_START: "false"
-      CRON_SCHEDULE: "0 7 * * *"
+      CRON_SCHEDULE: ${CRON_SCHEDULE:-0 7 * * *}
       API_MODE: "true"
-      API_TOKEN: "${API_TOKEN}"
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
       API_ALLOW_CONFIG_WRITE: "true"
       API_ALLOW_CONFIG_REVEAL: "true"
       API_ALLOW_SCHEDULE_WRITE: "true"
     volumes:
-      - C:/Users/dantruong/Documents/Codex/rewards-dashboard/bot-config:/usr/src/microsoft-rewards-script/config
-      - C:/Users/dantruong/Documents/Codex/rewards-dashboard/bot-sessions:/usr/src/microsoft-rewards-script/sessions
+      - ./bot-config:/usr/src/microsoft-rewards-script/config
+      - ./bot-sessions:/usr/src/microsoft-rewards-script/sessions
     networks:
-      - rewards-dashboard_default
+      - rewards-stack
     security_opt:
       - no-new-privileges:true
 
@@ -32,18 +32,25 @@ services:
     depends_on:
       - microsoft-rewards-script
     ports:
-      - "8890:8890"
+      - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-8890}:8890"
     environment:
-      CONTROL_API_URL: "http://microsoft-rewards-script:3010"
-      CONTROL_API_TOKEN: "${API_TOKEN}"
-      TZ: "Asia/Ho_Chi_Minh"
+      PORT: "8890"
+      CONTROL_API_URL: http://microsoft-rewards-script:3010
+      CONTROL_API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
+      DASHBOARD_TITLE: ${DASHBOARD_TITLE:-Microsoft Rewards}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
     volumes:
-      - C:/Users/dantruong/Documents/Codex/rewards-dashboard/data:/data
+      - rewards-dashboard-data:/data
     networks:
-      - rewards-dashboard_default
+      - rewards-stack
     security_opt:
       - no-new-privileges:true
 
 networks:
-  rewards-dashboard_default:
-    external: true
+  rewards-stack:
+    name: rewards-dashboard-stack
+    driver: bridge
+
+volumes:
+  rewards-dashboard-data:
+    name: rewards-dashboard-cluster-data

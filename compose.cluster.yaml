@@ -10,8 +10,6 @@ services:
     environment:
       CONTROL_API_URL: ${CONTROL_API_URL:?Set the cluster Control API URL}
       CONTROL_API_TOKEN: ${CONTROL_API_TOKEN:-}
-      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:-}
-      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       TZ: ${TZ:-Asia/Ho_Chi_Minh}
       DASHBOARD_TITLE: ${DASHBOARD_TITLE:-Microsoft Rewards}
     volumes:
