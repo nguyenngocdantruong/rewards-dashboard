@@ -218,3 +218,9 @@ If you've found this project helpful and would like to support further developme
 [![Liberapay](https://img.shields.io/badge/Liberapay-F6C915?logo=liberapay&logoColor=black)](https://liberapay.com/cammarata.m/)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://www.ko-fi.com/mgrimace)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://www.buymeacoffee.com/cammaratam)
+
+### Rewards Central reward planning
+
+The central dashboard now includes **Kế hoạch đổi quà**: opt-in cluster wallets, four editable reward/income defaults, persisted SQLite configuration, forecast schedules, support bounds, long-term simulation, strategy and risk comparisons, and a ledger for confirmed external transactions. Forecast income never changes real balances. No clusters are enrolled automatically and no provider redemption API is called.
+
+See [the planner assumptions, proof, API, and verified sample](docs/reward-planner.md). Run `npm test` in `reward-dashboard-back/` for the planner and persistence checks.

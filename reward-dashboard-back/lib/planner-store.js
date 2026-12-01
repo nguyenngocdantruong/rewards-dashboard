@@ -1,0 +1,758 @@
+'use strict';
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const {Worker} = require('node:worker_threads');
+const path = require('node:path');
+const planner = require('./planner');
+const shopping = require('./shopping');
+
+const DAY_MS = 86400000;
+const DEFAULT_GROUP_ID = 'default';
+const DEFAULT_REWARD_VALUES = Object.freeze({
+  basicRewardValueVnd: 50000,
+  premiumRewardValueVnd: 100000,
+});
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const VALID_CATEGORIES = new Set(['food', 'household', 'tech', 'personal', 'fashion', 'other']);
+
+function detectImageExt(buf) {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp';
+  if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return 'gif';
+  return null;
+}
+
+function validateRewardValues(input = {}) {
+  const basicRewardValueVnd = input.basicRewardValueVnd ?? DEFAULT_REWARD_VALUES.basicRewardValueVnd;
+  const premiumRewardValueVnd = input.premiumRewardValueVnd ?? DEFAULT_REWARD_VALUES.premiumRewardValueVnd;
+  for (const [k, v] of [['basicRewardValueVnd', basicRewardValueVnd], ['premiumRewardValueVnd', premiumRewardValueVnd]]) {
+    if (!Number.isSafeInteger(v) || v < 0 || v > 1e9) {
+      throw Error(`${k}: nhập số nguyên từ 0 đến 1.000.000.000 VNĐ.`);
+    }
+  }
+  return {basicRewardValueVnd, premiumRewardValueVnd};
+}
+
+module.exports = function createPlannerStore(db, getClusters, options = {}) {
+  const uploadsDir = options.uploadsDir || null;
+  if (uploadsDir) fs.mkdirSync(uploadsDir, {recursive: true});
+
+  // Legacy table kept for migration compatibility
+  db.exec(`CREATE TABLE IF NOT EXISTS reward_plan_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, json TEXT NOT NULL
+  ) STRICT`);
+  db.exec(`CREATE TABLE IF NOT EXISTS reward_plan_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    image_file TEXT,
+    version INTEGER NOT NULL DEFAULT 0,
+    json TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT`);
+  db.exec(`CREATE TABLE IF NOT EXISTS wallet_last_known (
+    wallet_id TEXT PRIMARY KEY,
+    account_name TEXT NOT NULL,
+    cluster_id TEXT NOT NULL,
+    last_balance REAL NOT NULL,
+    last_snapshot_at TEXT NOT NULL,
+    prev_balance REAL,
+    prev_snapshot_at TEXT,
+    updated_at TEXT NOT NULL
+  ) STRICT`);
+  db.exec(`CREATE TABLE IF NOT EXISTS reward_redemptions (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL DEFAULT 'default',
+    wallet_id TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    cluster_id TEXT NOT NULL,
+    cluster_name TEXT NOT NULL,
+    reward_id TEXT NOT NULL CHECK(reward_id IN ('basic', 'premium')),
+    points_spent INTEGER NOT NULL,
+    redeemed_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    snapshot_balance REAL,
+    snapshot_updated_at TEXT,
+    status TEXT NOT NULL DEFAULT 'reconciled' CHECK(status IN ('pending_sync', 'reconciled', 'mismatch')),
+    reconciled_balance REAL,
+    reconciled_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT`);
+  const rdmCols = new Set(db.prepare('PRAGMA table_info(reward_redemptions)').all().map(c => c.name));
+  if (!rdmCols.has('group_id')) db.exec("ALTER TABLE reward_redemptions ADD COLUMN group_id TEXT NOT NULL DEFAULT 'default'");
+  db.exec('CREATE INDEX IF NOT EXISTS reward_redemptions_group_idx ON reward_redemptions(group_id, redeemed_at DESC)');
+
+  db.exec(`CREATE TABLE IF NOT EXISTS wishlist_items (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL DEFAULT 'default',
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'other',
+    price_min INTEGER NOT NULL,
+    price_max INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    image_file TEXT,
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('normal', 'high', 'urgent')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'bought')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT`);
+  const wlCols = new Set(db.prepare('PRAGMA table_info(wishlist_items)').all().map(c => c.name));
+  if (!wlCols.has('category')) db.exec("ALTER TABLE wishlist_items ADD COLUMN category TEXT NOT NULL DEFAULT 'other'");
+  if (!wlCols.has('group_id')) db.exec("ALTER TABLE wishlist_items ADD COLUMN group_id TEXT NOT NULL DEFAULT 'default'");
+  // Upgrade existing CHECK constraint to allow 'urgent' priority without losing data
+  const wlSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='wishlist_items'").get()?.sql || '';
+  if (wlSql && !wlSql.includes("'urgent'")) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`CREATE TABLE wishlist_items_v2 (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL DEFAULT 'default',
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'other',
+        price_min INTEGER NOT NULL,
+        price_max INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        image_file TEXT,
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('normal', 'high', 'urgent')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'bought')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT`);
+      db.exec(`INSERT INTO wishlist_items_v2 (id, group_id, name, category, price_min, price_max, note, image_file, priority, status, created_at, updated_at)
+        SELECT id, group_id, name, category, price_min, price_max, note, image_file, priority, status, created_at, updated_at FROM wishlist_items`);
+      db.exec('DROP TABLE wishlist_items');
+      db.exec('ALTER TABLE wishlist_items_v2 RENAME TO wishlist_items');
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS wishlist_items_group_idx ON wishlist_items(group_id, status, priority, created_at DESC)');
+
+  // Migrate legacy single reward_plan_settings into reward_plan_groups if empty
+  const existingGroupCount = db.prepare('SELECT COUNT(*) AS cnt FROM reward_plan_groups').get().cnt;
+  if (existingGroupCount === 0) {
+    const legacy = db.prepare('SELECT version, json FROM reward_plan_settings WHERE id=1').get();
+    const nowIso = new Date().toISOString();
+    const initialJson = legacy ? legacy.json : JSON.stringify({
+      config: planner.DEFAULTS,
+      rewardValues: DEFAULT_REWARD_VALUES,
+      selectedWalletIds: [],
+    });
+    const initialVersion = legacy ? legacy.version : 0;
+    db.prepare(`INSERT INTO reward_plan_groups (id, name, image_file, version, json, sort_order, created_at, updated_at)
+      VALUES (?, ?, NULL, ?, ?, 0, ?, ?)`)
+      .run(DEFAULT_GROUP_ID, 'Nhóm quà mặc định', initialVersion, initialJson, nowIso, nowIso);
+  }
+
+  const listGroupsStmt = db.prepare('SELECT * FROM reward_plan_groups ORDER BY sort_order ASC, created_at ASC');
+  const getGroupStmt = db.prepare('SELECT * FROM reward_plan_groups WHERE id = ?');
+  const insertGroupStmt = db.prepare(`INSERT INTO reward_plan_groups
+    (id, name, image_file, version, json, sort_order, created_at, updated_at)
+    VALUES (?, ?, ?, 0, ?, ?, ?, ?)`);
+  const updateGroupMetaStmt = db.prepare('UPDATE reward_plan_groups SET name=?, image_file=?, updated_at=? WHERE id=?');
+  const updateGroupJsonStmt = db.prepare('UPDATE reward_plan_groups SET version=version+1, json=?, updated_at=? WHERE id=? AND version=?');
+  const forceUpdateGroupJsonStmt = db.prepare('UPDATE reward_plan_groups SET version=version+1, json=?, updated_at=? WHERE id=?');
+  const deleteGroupStmt = db.prepare('DELETE FROM reward_plan_groups WHERE id = ?');
+
+  const getWalletLastKnown = db.prepare('SELECT * FROM wallet_last_known WHERE wallet_id = ?');
+  const upsertWalletLastKnown = db.prepare(`INSERT INTO wallet_last_known
+    (wallet_id, account_name, cluster_id, last_balance, last_snapshot_at, prev_balance, prev_snapshot_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(wallet_id) DO UPDATE SET
+      account_name=excluded.account_name,
+      cluster_id=excluded.cluster_id,
+      last_balance=excluded.last_balance,
+      last_snapshot_at=excluded.last_snapshot_at,
+      prev_balance=excluded.prev_balance,
+      prev_snapshot_at=excluded.prev_snapshot_at,
+      updated_at=excluded.updated_at`);
+
+  const listRedemptionsByGroupStmt = db.prepare('SELECT * FROM reward_redemptions WHERE group_id = ? ORDER BY redeemed_at DESC, created_at DESC LIMIT 200');
+  const getRedemptionStmt = db.prepare('SELECT * FROM reward_redemptions WHERE id = ?');
+  const insertRedemptionStmt = db.prepare(`INSERT INTO reward_redemptions
+    (id, group_id, wallet_id, account_name, cluster_id, cluster_name, reward_id, points_spent, redeemed_at, expires_at, note,
+     snapshot_balance, snapshot_updated_at, status, reconciled_balance, reconciled_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const updateRedemptionStmt = db.prepare(`UPDATE reward_redemptions SET
+    wallet_id=?, account_name=?, cluster_id=?, cluster_name=?, reward_id=?, points_spent=?, redeemed_at=?, expires_at=?, note=?,
+    snapshot_balance=?, snapshot_updated_at=?, status=?, reconciled_balance=?, reconciled_at=?, updated_at=?
+    WHERE id=?`);
+  const deleteRedemptionStmt = db.prepare('DELETE FROM reward_redemptions WHERE id = ?');
+  const deleteRedemptionsByGroupStmt = db.prepare('DELETE FROM reward_redemptions WHERE group_id = ?');
+
+  const listWishlistByGroupStmt = db.prepare("SELECT * FROM wishlist_items WHERE group_id = ? ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END, created_at DESC");
+  const getWishlistStmt = db.prepare('SELECT * FROM wishlist_items WHERE id = ?');
+  const insertWishlistStmt = db.prepare(`INSERT INTO wishlist_items
+    (id, group_id, name, category, price_min, price_max, note, image_file, priority, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const updateWishlistStmt = db.prepare(`UPDATE wishlist_items SET
+    name=?, category=?, price_min=?, price_max=?, note=?, image_file=?, priority=?, status=?, updated_at=? WHERE id=?`);
+  const deleteWishlistStmt = db.prepare('DELETE FROM wishlist_items WHERE id = ?');
+  const deleteWishlistByGroupStmt = db.prepare('DELETE FROM wishlist_items WHERE group_id = ?');
+
+  const cachedByGroup = new Map();
+  const runningByGroup = new Map();
+  function invalidateCache(groupId = null) {
+    if (groupId) cachedByGroup.delete(groupId);
+    else cachedByGroup.clear();
+  }
+
+  function saveImageData(prefix, imageData) {
+    if (!imageData) return null;
+    if (typeof imageData !== 'string') throw Error('Dữ liệu ảnh không hợp lệ.');
+    const match = imageData.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!match) throw Error('Chỉ hỗ trợ ảnh PNG, JPG, WebP hoặc GIF.');
+    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (!buf.length || buf.length > MAX_IMAGE_BYTES) throw Error('Ảnh quá lớn (tối đa 5MB).');
+    const ext = detectImageExt(buf);
+    if (!ext) throw Error('Định dạng ảnh không hợp lệ.');
+    const filename = `${prefix}_${Date.now()}.${ext}`;
+    if (uploadsDir) fs.writeFileSync(path.join(uploadsDir, filename), buf);
+    return filename;
+  }
+
+  function removeImageFile(filename) {
+    if (!filename || !uploadsDir) return;
+    if (!/^[a-zA-Z0-9_.-]+$/.test(filename) || filename.includes('..')) return;
+    try { fs.unlinkSync(path.join(uploadsDir, filename)); } catch {}
+  }
+
+  function parseGroupRow(row) {
+    const saved = JSON.parse(row.json || '{}');
+    const selectedWalletIds = Array.isArray(saved.selectedWalletIds) ? saved.selectedWalletIds : [];
+    return {
+      id: row.id,
+      name: row.name,
+      imageUrl: row.image_file ? `/api/wishlist/images/${encodeURIComponent(row.image_file)}` : null,
+      imageFile: row.image_file || null,
+      version: row.version,
+      config: planner.validate(saved.config),
+      rewardValues: validateRewardValues(saved.rewardValues || {}),
+      selectedWalletIds,
+      selectedCount: selectedWalletIds.length,
+      sortOrder: row.sort_order,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function resolveGroupRow(groupId) {
+    if (groupId) {
+      const found = getGroupStmt.get(groupId);
+      if (found) return found;
+    }
+    const all = listGroupsStmt.all();
+    if (!all.length) throw Error('Không có nhóm quà nào.');
+    return all[0];
+  }
+
+  function listGroups() {
+    return listGroupsStmt.all().map(row => {
+      const g = parseGroupRow(row);
+      return {
+        id: g.id,
+        name: g.name,
+        imageUrl: g.imageUrl,
+        version: g.version,
+        selectedCount: g.selectedCount,
+        config: g.config,
+        rewardValues: g.rewardValues,
+      };
+    });
+  }
+
+  function mapRedemptionRow(row) {
+    return {
+      id: row.id,
+      groupId: row.group_id,
+      walletId: row.wallet_id,
+      account: row.account_name,
+      clusterId: row.cluster_id,
+      clusterName: row.cluster_name,
+      rewardId: row.reward_id,
+      pointsSpent: row.points_spent,
+      redeemedAt: row.redeemed_at,
+      expiresAt: row.expires_at,
+      note: row.note,
+      snapshotBalance: row.snapshot_balance,
+      snapshotUpdatedAt: row.snapshot_updated_at,
+      status: 'reconciled',
+      reconciledBalance: row.reconciled_balance,
+      reconciledAt: row.reconciled_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function mapWishlistRow(row) {
+    return {
+      id: row.id,
+      groupId: row.group_id,
+      name: row.name,
+      category: row.category || 'other',
+      priceMin: row.price_min,
+      priceMax: row.price_max,
+      note: row.note,
+      imageUrl: row.image_file ? `/api/wishlist/images/${encodeURIComponent(row.image_file)}` : null,
+      imageFile: row.image_file || null,
+      priority: row.priority,
+      status: row.status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function snapshotIsNewer(currentUpdatedAt, markUpdatedAt) {
+    if (!currentUpdatedAt) return false;
+    if (!markUpdatedAt) return true;
+    const curMs = Date.parse(currentUpdatedAt);
+    const markMs = Date.parse(markUpdatedAt);
+    if (Number.isFinite(curMs) && Number.isFinite(markMs)) return curMs > markMs;
+    return currentUpdatedAt !== markUpdatedAt;
+  }
+
+  function buildRawClusters(selected, assignedElsewhere) {
+    return getClusters().map(row => {
+      const payload = JSON.parse(row.payload || '{}');
+      const seen = new Set();
+      const wallets = (Array.isArray(payload.accounts) ? payload.accounts : []).flatMap(account => {
+        if (typeof account.email !== 'string' || !account.email.trim()) return [];
+        const email = account.email.trim().toLowerCase();
+        if (seen.has(email)) return [];
+        seen.add(email);
+        const id = row.id + ':' + crypto.createHash('sha256').update(email).digest('hex').slice(0, 24);
+        const value = account.lastPoints;
+        const balance = ['number', 'string'].includes(typeof value) && String(value).trim() !== '' &&
+          Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
+        const owner = assignedElsewhere.get(id) || null;
+        return [{
+          id,
+          accountKey: email,
+          name: account.email,
+          clusterId: row.id,
+          clusterName: row.name,
+          balance,
+          rawBalance: balance,
+          pendingSpent: 0,
+          selected: selected.has(id),
+          assignedGroupId: owner ? owner.id : null,
+          assignedGroupName: owner ? owner.name : null,
+          updatedAt: row.receivedAt || null,
+          accountLastRunAt: account.lastEndAt || account.apiLastRunAt || null,
+        }];
+      });
+      return {id: row.id, name: row.name, updatedAt: row.receivedAt || null, wallets};
+    });
+  }
+
+  function getWalletOwnersExcluding(excludeGroupId) {
+    const owners = new Map();
+    for (const row of listGroupsStmt.all()) {
+      if (row.id === excludeGroupId) continue;
+      const g = parseGroupRow(row);
+      for (const wid of g.selectedWalletIds) {
+        if (!owners.has(wid)) owners.set(wid, {id: g.id, name: g.name});
+      }
+    }
+    return owners;
+  }
+
+  function view(groupId = null) {
+    const row = resolveGroupRow(groupId);
+    const active = parseGroupRow(row);
+    const selected = new Set(active.selectedWalletIds);
+    const assignedElsewhere = getWalletOwnersExcluding(active.id);
+    const clusters = buildRawClusters(selected, assignedElsewhere);
+    const rawWallets = clusters.flatMap(c => c.wallets);
+
+    const nowIso = new Date().toISOString();
+    for (const w of rawWallets) {
+      if (w.balance === null) continue;
+      const snapAt = w.updatedAt || nowIso;
+      const existing = getWalletLastKnown.get(w.id);
+      if (!existing) {
+        upsertWalletLastKnown.run(w.id, w.name, w.clusterId, w.balance, snapAt, null, null, nowIso);
+      } else if (snapshotIsNewer(snapAt, existing.last_snapshot_at) || existing.last_balance !== w.balance) {
+        upsertWalletLastKnown.run(
+          w.id, w.name, w.clusterId, w.balance, snapAt,
+          existing.last_balance, existing.last_snapshot_at, nowIso
+        );
+      }
+    }
+
+    const redemptions = listRedemptionsByGroupStmt.all(active.id).map(mapRedemptionRow);
+    let latestExpiryMs = Date.parse(active.config.currentRewardExpiresAt || '') || 0;
+    for (const r of redemptions) {
+      const expMs = Date.parse(r.expiresAt || '');
+      if (Number.isFinite(expMs) && expMs > latestExpiryMs) latestExpiryMs = expMs;
+    }
+
+    const effectiveExpiresAt = latestExpiryMs > 0 ? new Date(latestExpiryMs).toISOString() : null;
+    const wishlist = listWishlistByGroupStmt.all(active.id).map(mapWishlistRow);
+    const inputRevision = crypto.createHash('sha256')
+      .update(JSON.stringify({
+        groupId: active.id,
+        wallets: rawWallets,
+        effectiveExpiresAt,
+        rewardValues: active.rewardValues,
+        redemptions: redemptions.map(r => [r.id, r.pointsSpent, r.expiresAt]),
+        wishlist: wishlist.map(w => [w.id, w.category, w.priceMin, w.priceMax, w.priority, w.status, w.updatedAt]),
+      }))
+      .digest('hex');
+
+    return {
+      groupId: active.id,
+      group: {id: active.id, name: active.name, imageUrl: active.imageUrl},
+      groups: listGroups(),
+      version: active.version,
+      config: active.config,
+      rewardValues: active.rewardValues,
+      selectedWalletIds: active.selectedWalletIds,
+      effectiveExpiresAt,
+      clusters,
+      wallets: rawWallets,
+      redemptions,
+      wishlist,
+      inputRevision,
+    };
+  }
+
+  function createGroup(body = {}) {
+    const name = String(body.name || '').trim().slice(0, 80);
+    if (!name) throw Error('Nhập tên nhóm quà.');
+    const all = listGroupsStmt.all();
+    if (all.length >= 20) throw Error('Tối đa 20 nhóm quà.');
+    const id = `grp_${crypto.randomUUID().slice(0, 12)}`;
+    const imageFile = body.imageData ? saveImageData(id, body.imageData) : null;
+    const nowIso = new Date().toISOString();
+    const sortOrder = all.length ? Math.max(...all.map(g => g.sort_order)) + 1 : 0;
+    const json = JSON.stringify({
+      config: planner.validate(body.config || {}),
+      rewardValues: validateRewardValues(body.rewardValues || {}),
+      selectedWalletIds: [],
+    });
+    insertGroupStmt.run(id, name, imageFile, json, sortOrder, nowIso, nowIso);
+    invalidateCache();
+    return {group: parseGroupRow(getGroupStmt.get(id)), state: view(id)};
+  }
+
+  function updateGroup(groupId, body = {}) {
+    const existing = getGroupStmt.get(groupId);
+    if (!existing) throw Error('Không tìm thấy nhóm quà.');
+    const name = body.name !== undefined ? String(body.name || '').trim().slice(0, 80) : existing.name;
+    if (!name) throw Error('Nhập tên nhóm quà.');
+    let imageFile = existing.image_file;
+    if (body.removeImage) {
+      removeImageFile(existing.image_file);
+      imageFile = null;
+    } else if (body.imageData) {
+      const nextFile = saveImageData(groupId, body.imageData);
+      removeImageFile(existing.image_file);
+      imageFile = nextFile;
+    }
+    const nowIso = new Date().toISOString();
+    updateGroupMetaStmt.run(name, imageFile, nowIso, groupId);
+    invalidateCache();
+    return {group: parseGroupRow(getGroupStmt.get(groupId)), state: view(groupId)};
+  }
+
+  function deleteGroup(groupId) {
+    const existing = getGroupStmt.get(groupId);
+    if (!existing) throw Error('Không tìm thấy nhóm quà.');
+    const all = listGroupsStmt.all();
+    if (all.length <= 1) throw Error('Không thể xóa nhóm quà duy nhất còn lại.');
+    const wlItems = listWishlistByGroupStmt.all(groupId);
+    for (const item of wlItems) removeImageFile(item.image_file);
+    removeImageFile(existing.image_file);
+    deleteWishlistByGroupStmt.run(groupId);
+    deleteRedemptionsByGroupStmt.run(groupId);
+    deleteGroupStmt.run(groupId);
+    invalidateCache();
+    const nextGroup = listGroupsStmt.all()[0];
+    return {deleted: true, state: view(nextGroup.id)};
+  }
+
+  function configure(body, groupId = null) {
+    const current = view(groupId || body.groupId);
+    if (body.version !== current.version) throw Error('Cấu hình đã đổi ở phiên khác. Tải lại trang trước khi lưu.');
+    if (!Array.isArray(body.selectedWalletIds) || body.selectedWalletIds.length > 200 ||
+        body.selectedWalletIds.some(id => typeof id !== 'string')) throw Error('Chọn tối đa 200 tài khoản.');
+    const byId = new Map(current.wallets.map(w => [w.id, w]));
+    const ids = [...new Set(body.selectedWalletIds)];
+    for (const id of ids) {
+      const w = byId.get(id);
+      if (!w) throw Error('Tài khoản đã bị xóa hoặc cluster chưa được duyệt. Tải lại danh sách.');
+      if (w.assignedGroupId) {
+        throw Error(`Tài khoản ${w.name} đang thuộc nhóm “${w.assignedGroupName}”. Hãy bỏ chọn ở nhóm đó trước.`);
+      }
+    }
+    const config = planner.validate(body.config);
+    const rewardValues = body.rewardValues ? validateRewardValues(body.rewardValues) : current.rewardValues;
+    const nowIso = new Date().toISOString();
+    const saved = updateGroupJsonStmt.run(
+      JSON.stringify({config, rewardValues, selectedWalletIds: ids}),
+      nowIso,
+      current.groupId,
+      current.version
+    );
+    if (!saved.changes) throw Error('Cấu hình đã thay đổi. Tải lại trang.');
+    invalidateCache();
+    return view(current.groupId);
+  }
+
+  function saveRewardValues(body, groupId = null) {
+    const row = resolveGroupRow(groupId || body.groupId);
+    const active = parseGroupRow(row);
+    const rewardValues = validateRewardValues(body);
+    const nowIso = new Date().toISOString();
+    forceUpdateGroupJsonStmt.run(
+      JSON.stringify({config: active.config, rewardValues, selectedWalletIds: active.selectedWalletIds}),
+      nowIso,
+      active.id
+    );
+    invalidateCache(active.id);
+    return view(active.id);
+  }
+
+  function validateRedemptionInput(body, snapshot) {
+    const walletId = String(body.walletId || '').trim();
+    const wallet = snapshot.wallets.find(w => w.id === walletId);
+    if (!wallet) throw Error('Không tìm thấy tài khoản đã chọn trong danh sách cluster đã duyệt.');
+    const rewardId = body.rewardId === 'premium' ? 'premium' : body.rewardId === 'basic' ? 'basic' : null;
+    if (!rewardId) throw Error('Loại quà không hợp lệ.');
+    const pointsSpent = Number(body.pointsSpent);
+    if (!Number.isSafeInteger(pointsSpent) || pointsSpent < 0 || pointsSpent > 1e9) {
+      throw Error('Số điểm thực trừ phải là số nguyên không âm.');
+    }
+    const redeemedMs = body.redeemedAt ? Date.parse(body.redeemedAt) : Date.now();
+    if (!Number.isFinite(redeemedMs)) throw Error('Thời điểm đổi quà không hợp lệ.');
+    const redeemedAt = new Date(redeemedMs).toISOString();
+    const expiresAt = new Date(redeemedMs + snapshot.config.rewardDurationDays * DAY_MS).toISOString();
+    const note = String(body.note || '').trim().slice(0, 200);
+    return {wallet, rewardId, pointsSpent, redeemedAt, expiresAt, note};
+  }
+
+  function createRedemption(body, groupId = null) {
+    const snapshot = view(groupId || body.groupId);
+    const {wallet, rewardId, pointsSpent, redeemedAt, expiresAt, note} = validateRedemptionInput(body, snapshot);
+    const nowIso = new Date().toISOString();
+    const id = `rdm_${crypto.randomUUID()}`;
+    insertRedemptionStmt.run(
+      id, snapshot.groupId, wallet.id, wallet.name, wallet.clusterId, wallet.clusterName,
+      rewardId, pointsSpent, redeemedAt, expiresAt, note,
+      wallet.rawBalance, wallet.updatedAt, 'reconciled', null, nowIso, nowIso, nowIso
+    );
+    invalidateCache(snapshot.groupId);
+    return {redemption: mapRedemptionRow(getRedemptionStmt.get(id)), state: view(snapshot.groupId)};
+  }
+
+  function updateRedemption(id, body) {
+    const existing = getRedemptionStmt.get(id);
+    if (!existing) throw Error('Không tìm thấy bản ghi đánh dấu đổi quà.');
+    const snapshot = view(existing.group_id);
+    const merged = {
+      walletId: body.walletId ?? existing.wallet_id,
+      rewardId: body.rewardId ?? existing.reward_id,
+      pointsSpent: body.pointsSpent ?? existing.points_spent,
+      redeemedAt: body.redeemedAt ?? existing.redeemed_at,
+      note: body.note ?? existing.note,
+    };
+    const {wallet, rewardId, pointsSpent, redeemedAt, expiresAt, note} = validateRedemptionInput(merged, snapshot);
+    const nowIso = new Date().toISOString();
+    updateRedemptionStmt.run(
+      wallet.id, wallet.name, wallet.clusterId, wallet.clusterName,
+      rewardId, pointsSpent, redeemedAt, expiresAt, note,
+      wallet.rawBalance, wallet.updatedAt, 'reconciled', null, nowIso, nowIso, id
+    );
+    invalidateCache(existing.group_id);
+    return {redemption: mapRedemptionRow(getRedemptionStmt.get(id)), state: view(existing.group_id)};
+  }
+
+  function deleteRedemption(id) {
+    const existing = getRedemptionStmt.get(id);
+    if (!existing) throw Error('Không tìm thấy bản ghi đánh dấu đổi quà.');
+    deleteRedemptionStmt.run(id);
+    invalidateCache(existing.group_id);
+    return {deleted: true, state: view(existing.group_id)};
+  }
+
+  function listRedemptions(groupId = null) {
+    return view(groupId).redemptions;
+  }
+
+  function validateWishlistInput(body) {
+    const name = String(body.name || '').trim().slice(0, 120);
+    if (!name) throw Error('Nhập tên món đồ cần mua.');
+    const category = VALID_CATEGORIES.has(body.category) ? body.category : 'other';
+    const priceMin = Number(body.priceMin);
+    if (!Number.isSafeInteger(priceMin) || priceMin < 0 || priceMin > 1e9) {
+      throw Error('Giá tối thiểu phải là số nguyên không âm.');
+    }
+    const rawMax = body.priceMax === '' || body.priceMax === null || body.priceMax === undefined ? priceMin : Number(body.priceMax);
+    if (!Number.isSafeInteger(rawMax) || rawMax < priceMin || rawMax > 1e9) {
+      throw Error('Giá tối đa phải lớn hơn hoặc bằng giá tối thiểu.');
+    }
+    const note = String(body.note || '').trim().slice(0, 400);
+    const priority = body.priority === 'urgent' ? 'urgent' : body.priority === 'high' ? 'high' : 'normal';
+    const status = body.status === 'bought' ? 'bought' : 'pending';
+    return {name, category, priceMin, priceMax: rawMax, note, priority, status};
+  }
+
+  function listWishlist(groupId = null) {
+    const row = resolveGroupRow(groupId);
+    return listWishlistByGroupStmt.all(row.id).map(mapWishlistRow);
+  }
+
+  function createWishlistItem(body, groupId = null) {
+    const row = resolveGroupRow(groupId || body.groupId);
+    const {name, category, priceMin, priceMax, note, priority, status} = validateWishlistInput(body);
+    const id = `wl_${crypto.randomUUID().slice(0, 16)}`;
+    const imageFile = body.imageData ? saveImageData(id, body.imageData) : null;
+    const nowIso = new Date().toISOString();
+    insertWishlistStmt.run(id, row.id, name, category, priceMin, priceMax, note, imageFile, priority, status, nowIso, nowIso);
+    invalidateCache(row.id);
+    return {item: mapWishlistRow(getWishlistStmt.get(id)), state: view(row.id)};
+  }
+
+  function updateWishlistItem(id, body) {
+    const existing = getWishlistStmt.get(id);
+    if (!existing) throw Error('Không tìm thấy món đồ.');
+    const merged = {
+      name: body.name ?? existing.name,
+      category: body.category ?? existing.category,
+      priceMin: body.priceMin ?? existing.price_min,
+      priceMax: body.priceMax !== undefined ? body.priceMax : existing.price_max,
+      note: body.note ?? existing.note,
+      priority: body.priority ?? existing.priority,
+      status: body.status ?? existing.status,
+    };
+    const {name, category, priceMin, priceMax, note, priority, status} = validateWishlistInput(merged);
+    let imageFile = existing.image_file;
+    if (body.removeImage) {
+      removeImageFile(existing.image_file);
+      imageFile = null;
+    } else if (body.imageData) {
+      const nextFile = saveImageData(id, body.imageData);
+      removeImageFile(existing.image_file);
+      imageFile = nextFile;
+    }
+    const nowIso = new Date().toISOString();
+    updateWishlistStmt.run(name, category, priceMin, priceMax, note, imageFile, priority, status, nowIso, id);
+    invalidateCache(existing.group_id);
+    return {item: mapWishlistRow(getWishlistStmt.get(id)), state: view(existing.group_id)};
+  }
+
+  function deleteWishlistItem(id) {
+    const existing = getWishlistStmt.get(id);
+    if (!existing) throw Error('Không tìm thấy món đồ.');
+    deleteWishlistStmt.run(id);
+    removeImageFile(existing.image_file);
+    invalidateCache(existing.group_id);
+    return {deleted: true, state: view(existing.group_id)};
+  }
+
+  async function analyze(groupId = null) {
+    const snapshot = view(groupId);
+    const gid = snapshot.groupId;
+    const effectiveConfig = {
+      ...snapshot.config,
+      currentRewardExpiresAt: snapshot.effectiveExpiresAt,
+    };
+    const key = JSON.stringify([
+      gid,
+      snapshot.version,
+      snapshot.inputRevision,
+      Math.floor(Date.now() / 60000),
+      Date.parse(effectiveConfig.currentRewardExpiresAt || '') > Date.now(),
+    ]);
+    const cached = cachedByGroup.get(gid);
+    if (cached?.key === key) return cached.result;
+    if (runningByGroup.has(gid)) { await runningByGroup.get(gid); return analyze(gid); }
+
+    const promise = new Promise((resolve, reject) => {
+      const worker = new Worker(path.join(__dirname, 'planner-worker.js'), {
+        workerData: {clusters: snapshot.wallets, config: effectiveConfig, options: {untilYear: 2030}},
+      });
+      const timeout = setTimeout(() => {
+        worker.terminate();
+        reject(Error('Tính toán chưa hoàn tất trong thời gian cho phép. Chưa có kết quả được xác nhận.'));
+      }, 15000);
+      worker.once('message', message => {
+        clearTimeout(timeout);
+        if (message.error) reject(Error(message.error));
+        else {
+          const shoppingPlan = shopping.planShopping(
+            snapshot.wishlist,
+            message.report.transactions,
+            snapshot.rewardValues
+          );
+          resolve({
+            ...message.report,
+            groupId: gid,
+            group: snapshot.group,
+            version: snapshot.version,
+            inputRevision: snapshot.inputRevision,
+            rewardValues: snapshot.rewardValues,
+            redemptions: snapshot.redemptions,
+            wishlist: snapshot.wishlist,
+            shopping: shoppingPlan,
+          });
+        }
+      });
+      worker.once('error', error => { clearTimeout(timeout); reject(error); });
+      worker.once('exit', code => { clearTimeout(timeout); if (code !== 0) reject(Error('Tác vụ tính toán đã dừng.')); });
+    });
+    runningByGroup.set(gid, promise);
+    let result;
+    try { result = await promise; } finally { runningByGroup.delete(gid); }
+    const latest = view(gid);
+    if (latest.version !== snapshot.version || latest.inputRevision !== snapshot.inputRevision) return analyze(gid);
+    cachedByGroup.set(gid, {key, result});
+    return result;
+  }
+
+  async function analyzeAllSummary() {
+    const groups = listGroups();
+    const summaries = await Promise.all(groups.map(async g => {
+      const r = await analyze(g.id);
+      return {
+        groupId: g.id,
+        name: g.name,
+        imageUrl: g.imageUrl,
+        selectedCount: r.selectedCount,
+        error: r.error || null,
+        next: r.next || null,
+        supportPoints: r.support?.points ?? 0,
+        premiumStart: r.premiumStart || null,
+      };
+    }));
+    return {groups: summaries};
+  }
+
+  return {
+    listGroups,
+    createGroup,
+    updateGroup,
+    deleteGroup,
+    view,
+    configure,
+    saveRewardValues,
+    analyze,
+    analyzeAllSummary,
+    listRedemptions,
+    createRedemption,
+    updateRedemption,
+    deleteRedemption,
+    listWishlist,
+    createWishlistItem,
+    updateWishlistItem,
+    deleteWishlistItem,
+  };
+};

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,670 +7,75 @@
   <meta name="robots" content="noindex,nofollow">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>Rewards Central</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --canvas: #0d1117;
-      --surface: #161b22;
-      --surface-alt: #1c2128;
-      --hover: #21262d;
-      --border: #30363d;
-      --border-strong: #484f58;
-      --text: #e6edf3;
-      --muted: #9aa6b2;
-      --blue: #58a6ff;
-      --blue-bg: #162338;
-      --green: #3fb950;
-      --green-bg: #14251b;
-      --amber: #d29922;
-      --amber-bg: #2b2416;
-      --red: #f85149;
-      --red-bg: #2b1719;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
-      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-      --radius: 6px;
-    }
-
-    * { box-sizing: border-box; }
-    [hidden] { display: none !important; }
-    body {
-      margin: 0;
-      background: var(--canvas);
-      color: var(--text);
-      font: 14px/1.5 var(--sans);
-      font-variant-numeric: tabular-nums;
-    }
-    button, input { font: inherit; }
-    button { color: inherit; }
-    button:focus-visible, input:focus-visible, summary:focus-visible {
-      outline: 2px solid var(--blue);
-      outline-offset: 2px;
-    }
-    code { font-family: var(--mono); }
-
-    .topbar {
-      position: sticky;
-      z-index: 5;
-      top: 0;
-      display: flex;
-      height: 62px;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
-      padding: 0 max(24px, calc((100vw - 1420px) / 2));
-      border-bottom: 1px solid var(--border);
-      background: var(--surface);
-    }
-    .brand { display: flex; align-items: center; gap: 11px; font-weight: 650; letter-spacing: -.02em; }
-    .brand-mark { display: grid; width: 32px; height: 32px; place-items: center; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-alt); color: var(--blue); font: 650 13px var(--mono); }
-    .brand small { display: block; color: var(--muted); font-size: 12px; font-weight: 450; letter-spacing: .02em; }
-    .topbar-actions, .connection { display: flex; align-items: center; gap: 12px; }
-    .connection { color: var(--muted); font-size: 12px; }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
-    .dot.offline { background: var(--red); }
-
-    .page { width: min(1420px, 100%); margin: 0 auto; padding: 42px 26px 72px; }
-    .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
-    h1, h2, h3, p { margin-top: 0; }
-    h1 { margin-bottom: 7px; font-size: clamp(26px, 3vw, 32px); line-height: 1.15; letter-spacing: -.04em; }
-    .page-head p { max-width: 66ch; margin-bottom: 0; color: var(--muted); }
-    .page-tools { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
-    .updated { color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
-
-    .button {
-      display: inline-flex;
-      min-height: 34px;
-      align-items: center;
-      justify-content: center;
-      gap: 7px;
-      padding: 0 12px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      background: var(--surface-alt);
-      color: var(--text);
-      font-size: 12px;
-      font-weight: 550;
-      line-height: 1.2;
-      text-decoration: none;
-      cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
-    }
-    .button:hover { border-color: var(--border-strong); background: var(--hover); }
-    .button:disabled { opacity: .55; cursor: wait; }
-    .button-primary { border-color: var(--blue); background: var(--blue); color: #061321; font-weight: 650; }
-    .button-primary:hover { border-color: #79b8ff; background: #79b8ff; }
-    .button-quiet { background: transparent; }
-    .button-danger { border-color: #69383b; background: transparent; color: #ff8f88; }
-    .button-danger:hover { border-color: var(--red); background: var(--red-bg); }
-    .button-approve { border-color: #326b42; background: var(--green-bg); color: #75d990; }
-    .button-approve:hover { border-color: var(--green); background: #1a3423; }
-    .button-small { min-height: 30px; padding: 0 9px; font-size: 12px; }
-
-    .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin-bottom: 30px; border: 1px solid var(--border); background: var(--border); }
-    .metric { min-height: 104px; padding: 16px 18px; background: var(--surface); }
-    .metric-label { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .075em; text-transform: uppercase; }
-    .metric-value { display: block; margin-top: 11px; font: 600 25px/1.1 var(--mono); letter-spacing: -.025em; }
-    .metric-note { display: block; margin-top: 5px; color: var(--muted); font-size: 14px; }
-    .history-panel, .status-panel { margin: 30px 0; padding: 18px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
-    .history-head, .status-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-    .history-head h2, .status-head h2 { margin: 0; font-size: 15px; }
-    .range-switch, .status-counts { display: flex; align-items: center; gap: 7px; }
-    .range-button { min-width: 46px; min-height: 30px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-alt); color: var(--muted); cursor: pointer; }
-    .range-button[aria-pressed="true"] { border-color: var(--blue); color: var(--text); }
-    .point-chart { width: 100%; height: auto; overflow: visible; }
-    .chart-grid { stroke: var(--border); stroke-width: 1; }
-    .chart-line { fill: none; stroke: var(--blue); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-    .chart-point { fill: var(--canvas); stroke: var(--blue); stroke-width: 2.5; cursor: crosshair; }
-    .chart-label { fill: var(--muted); font: 12px var(--sans); }
-    .history-empty { margin: 0; padding: 24px 8px; color: var(--muted); text-align: center; }
-    .status-count { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 20px; color: var(--muted); font-size: 13px; }
-    .status-count b { color: var(--text); font-family: var(--mono); }
-    .status-count.success { border-color: #326b42; color: #75d990; }
-    .status-count.error { border-color: #69383b; color: #ff9e98; }
-    .status-count.running { border-color: #40556c; color: var(--blue); }
-    .online-badge { display: inline-flex; align-items: center; gap: 6px; margin-left: 9px; color: var(--muted); font: 12px var(--sans); }
-    .online-badge::before { width: 7px; height: 7px; border-radius: 50%; background: var(--red); content: ""; }
-    .online-badge.online::before { background: var(--green); }
-    .data-controls { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(150px, auto) minmax(190px, auto) auto; align-items: end; gap: 10px; padding: 14px 0; }
-    .control-field { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
-    .control-field input, .control-field select { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); }
-    .error-detail { position: relative; display: inline-grid; width: 20px; height: 20px; place-items: center; margin-left: 6px; border: 1px solid #69383b; border-radius: 50%; color: #ff9e98; cursor: help; font-size: 12px; vertical-align: middle; }
-    .error-detail::after { position: absolute; z-index: 7; right: 0; bottom: calc(100% + 8px); width: min(320px, 78vw); padding: 9px 11px; border: 1px solid #69383b; border-radius: 7px; background: #211719; color: #ffd5d2; content: attr(data-error); font-size: 13px; font-weight: 400; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; opacity: 0; pointer-events: none; }
-    .error-detail:hover::after, .error-detail:focus::after { opacity: 1; }
-
-    .section { margin-top: 34px; }
-    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-    .section-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
-    .section-count { color: var(--muted); font: 12px var(--mono); }
-    .section-copy { margin: 11px 0 14px; color: var(--muted); font-size: 12px; }
-
-    .editor {
-      margin: 0 0 24px;
-      padding: 20px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      background: var(--surface);
-    }
-    .editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
-    .editor-head h2 { margin: 0 0 4px; font-size: 15px; }
-    .editor-head p { margin: 0; color: var(--muted); font-size: 12px; }
-    .editor-close { width: 30px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: transparent; color: var(--muted); cursor: pointer; }
-    .editor-close:hover { border-color: var(--border-strong); color: var(--text); }
-    .editor-form { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(260px, 1.2fr) auto; align-items: end; gap: 14px; }
-    .field { display: grid; min-width: 0; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
-    .field small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.4; }
-    .field input { width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--canvas); color: var(--text); }
-    .field input::placeholder { color: #788591; }
-    .editor-actions { display: flex; gap: 8px; }
-    .editor-result { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-alt); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-    .editor-result code { color: var(--text); }
-
-    .pending-list { display: grid; }
-    .pending-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1.2fr) minmax(90px, .5fr) auto; align-items: center; gap: 18px; padding: 13px 10px; border-bottom: 1px solid var(--border); }
-    .pending-row:first-child { border-top: 1px solid var(--border); }
-    .pending-name { font-weight: 620; overflow-wrap: anywhere; }
-    .pending-meta { margin-top: 3px; color: var(--muted); font: 12px var(--mono); }
-    .pending-id { color: var(--muted); font: 12px var(--mono); overflow-wrap: anywhere; }
-    .pending-count { color: var(--muted); font-size: 12px; }
-    .pending-actions, .row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
-    .pending-note { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; color: #e2bf76; font-size: 12px; }
-    .pending-note::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--amber); }
-
-    .cluster-list { border-top: 1px solid var(--border); }
-    .cluster { border-bottom: 1px solid var(--border); background: transparent; }
-    .cluster[open] { background: var(--surface); }
-    .cluster summary { display: grid; grid-template-columns: minmax(220px, 1.4fr) minmax(400px, 1.8fr) 20px; align-items: center; gap: 18px; min-height: 76px; padding: 12px 10px; list-style: none; cursor: pointer; }
-    .cluster summary::-webkit-details-marker { display: none; }
-    .cluster summary:hover { background: var(--hover); }
-    .cluster-name { font-weight: 620; overflow-wrap: anywhere; }
-    .cluster-meta { margin-top: 3px; color: var(--muted); font: 12px var(--mono); }
-    .cluster-stat label { display: block; color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
-    .cluster-stat strong { display: block; margin-top: 3px; font: 12px var(--mono); }
-    .cluster-summary-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-    .chevron { color: var(--muted); font-size: 16px; transition: transform 160ms ease; }
-    .cluster[open] .chevron { transform: rotate(90deg); }
-    .cluster-body { border-top: 1px solid var(--border); background: #10161d; }
-    .cluster-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 10px; }
-    .cluster-id { color: var(--muted); font: 12px var(--mono); overflow-wrap: anywhere; }
-    .cluster-edit { display: flex; align-items: end; gap: 10px; padding: 0 10px 14px; }
-    .cluster-edit .field { flex: 1; }
-    .table-wrap { overflow: auto; border-top: 1px solid var(--border); }
-    table { width: 100%; border-collapse: collapse; min-width: 760px; text-align: left; }
-    th { background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .065em; text-transform: uppercase; }
-    th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    td { font-size: 12px; }
-    td.mono { font-family: var(--mono); }
-    .status { display: inline-flex; align-items: center; gap: 6px; }
-    .status::before { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); content: ""; }
-    .status.success::before, .status.completed::before { background: var(--green); }
-    .status.error::before, .status.failed::before { background: var(--red); }
-    .status.running::before { background: var(--blue); }
-    .tasks summary { display: inline; color: var(--blue); cursor: pointer; }
-    .task-list { max-width: 440px; padding-top: 7px; color: var(--muted); }
-    .task { display: flex; justify-content: space-between; gap: 14px; padding: 4px 0; border-bottom: 1px solid var(--border); }
-    .task b { color: var(--text); font-weight: 500; }
-    .empty { padding: 40px 18px; border-bottom: 1px solid var(--border); color: var(--muted); text-align: center; }
-    .empty strong { display: block; margin-bottom: 5px; color: var(--text); font-size: 14px; }
-    .notice { margin: 16px 0 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12px; }
-    .notice[data-kind="error"] { border-color: #69383b; background: var(--red-bg); color: #ff9e98; }
-    .notice[data-kind="success"] { border-color: #326b42; background: var(--green-bg); color: #75d990; }
-    .field-label { display: flex; align-items: center; gap: 7px; }
-    .help-tip { position: relative; display: inline-flex; }
-    .help-tip button { display: grid; width: 18px; height: 18px; place-items: center; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: transparent; color: var(--muted); font: 600 12px var(--sans); cursor: help; }
-    .help-tip [role="tooltip"] { position: absolute; z-index: 8; left: 50%; bottom: calc(100% + 9px); width: 260px; padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: 7px; background: #202832; color: var(--text); font-size: 12px; font-weight: 400; line-height: 1.45; opacity: 0; pointer-events: none; transform: translate(-50%, 3px); transition: opacity 120ms ease, transform 120ms ease; }
-    .help-tip:hover [role="tooltip"], .help-tip:focus-within [role="tooltip"] { opacity: 1; transform: translate(-50%, 0); }
-
-    @media (max-width: 900px) {
-      .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .editor-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-      .editor-actions { grid-column: 1 / -1; }
-      .pending-row { grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) auto; }
-      .pending-count { display: none; }
-    }
-    @media (max-width: 680px) {
-      .topbar { height: 56px; padding: 0 15px; }
-      .connection { display: none; }
-      .page { padding: 24px 15px 48px; }
-      .page-head { align-items: flex-start; flex-direction: column; gap: 14px; margin-bottom: 20px; }
-      .page-tools { justify-content: flex-start; }
-      .updated { white-space: normal; }
-      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-bottom: 27px; }
-      #metricYesterday { grid-column: 1 / -1; }
-      .metric { min-height: 94px; padding: 12px; }
-      .metric-value { font-size: 20px; }
-      .history-panel, .status-panel { padding: 14px 11px; }
-      .history-head, .status-head { align-items: flex-start; }
-      .status-head { flex-direction: column; }
-      .status-counts { flex-wrap: wrap; }
-      .data-controls { grid-template-columns: 1fr 1fr; }
-      .control-search { grid-column: 1 / -1; }
-      .section-head { align-items: flex-start; }
-      .editor { padding: 15px; }
-      .editor-form { grid-template-columns: minmax(0, 1fr); }
-      .editor-actions { grid-column: auto; }
-      .pending-row { grid-template-columns: minmax(0, 1fr) auto; gap: 9px 12px; padding: 13px 4px; }
-      .pending-id { grid-column: 1; }
-      .pending-actions { grid-column: 1 / -1; justify-content: flex-start; }
-      .cluster summary { grid-template-columns: minmax(0, 1fr) 20px; gap: 10px; padding: 13px 4px; }
-      .cluster-summary-stats { grid-column: 1 / -1; grid-row: 2; gap: 8px; padding-top: 5px; border-top: 1px solid var(--border); }
-      .cluster-stat label { font-size: 10px; letter-spacing: .045em; }
-      .cluster-stat strong { font-size: 12px; }
-      .chevron { grid-column: 2; grid-row: 1; }
-      .cluster-body { margin-inline: -4px; }
-      .cluster-toolbar { align-items: flex-start; flex-direction: column; padding-inline: 8px; }
-      .row-actions { justify-content: flex-start; }
-      .cluster-edit { align-items: stretch; flex-direction: column; padding-inline: 8px; }
-      .table-wrap { overflow: visible; }
-      table { min-width: 0; }
-      thead { display: none; }
-      tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 8px; border-bottom: 1px solid var(--border); }
-      tbody td { display: flex; min-width: 0; flex-direction: column; gap: 3px; padding: 7px 3px; border: 0; overflow-wrap: anywhere; }
-      tbody td:nth-child(1) { grid-column: 1 / -1; }
-      tbody td:nth-child(1)::before { content: "Account"; }
-      tbody td:nth-child(2) { display: none; }
-      tbody td:nth-child(3)::before { content: "Points"; }
-      tbody td:nth-child(4)::before { content: "Last gain"; }
-      tbody td:nth-child(5)::before { content: "Status"; }
-      tbody td:nth-child(6)::before { content: "Tasks"; }
-      tbody td:nth-child(7) { grid-column: 1 / -1; }
-      tbody td:nth-child(7)::before { content: "Last run"; }
-      tbody td::before { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
-      tbody td:nth-child(1) { font-weight: 600; }
-      .task-list { max-width: none; }
-      .task { align-items: flex-start; flex-direction: column; gap: 2px; }
-      .help-tip [role="tooltip"] { left: 0; transform: translate(0, 3px); }
-      .help-tip:hover [role="tooltip"], .help-tip:focus-within [role="tooltip"] { transform: translate(0, 0); }
-    }
-    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
-  </style>
+  <link rel="stylesheet" href="/app.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">R</span><span>Rewards Central<small>Cluster operations</small></span></div>
+    <a class="brand" href="#home">
+      <span class="brand-mark" aria-hidden="true">R</span>
+      <span>Rewards Central<small data-i18n="app.subtitle">Quản trị tập trung</small></span>
+    </a>
     <div class="topbar-actions">
-      <div class="connection" role="status" aria-live="polite"><span id="connectionDot" class="dot" aria-hidden="true"></span><span id="connection">Connecting</span></div>
-      <button id="logout" class="button button-quiet" type="button">Sign out</button>
+      <nav class="central-nav" id="mainNav" aria-label="Điều hướng chính">
+        <a href="#home" data-route="home" aria-current="page">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span class="nav-label" data-i18n="nav.home">Trang chủ</span>
+        </a>
+        <a href="#accounts" data-route="accounts">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span class="nav-label" data-i18n="nav.accounts">Tài khoản</span>
+        </a>
+        <a href="#rewards" data-route="rewards">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/></svg>
+          <span class="nav-label" data-i18n="nav.rewards">Đổi quà</span>
+        </a>
+        <a href="#clusters" data-route="clusters">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r=".75" fill="currentColor"/><circle cx="7" cy="17" r=".75" fill="currentColor"/></svg>
+          <span class="nav-label" data-i18n="nav.clusters">Clusters</span>
+          <span id="navPendingBadge" class="nav-badge" hidden>0</span>
+        </a>
+        <a href="#settings" data-route="settings">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2"/></svg>
+          <span class="nav-label" data-i18n="nav.settings">Cấu hình</span>
+        </a>
+      </nav>
+      <div class="connection" role="status" aria-live="polite" title="Đang kết nối" aria-label="Đang kết nối">
+        <span id="connectionDot" class="dot" aria-hidden="true"></span>
+        <span id="connection" class="sr-only" data-i18n="topbar.connecting">Đang kết nối</span>
+      </div>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" class="lang-btn" data-lang="vi" aria-pressed="true">VI</button>
+        <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+      <button id="logout" class="button button-quiet" type="button">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        <span data-i18n="topbar.signOut">Đăng xuất</span>
+      </button>
     </div>
   </header>
 
   <main class="page">
-    <div class="page-head">
-      <div><h1>Cluster operations</h1><p>Review connected Rewards servers, manage their names, and decide which new clusters can send account data.</p></div>
-      <div class="page-tools">
-        <span id="updated" class="updated">Waiting for first refresh</span>
-        <button id="autoRefresh" class="button" type="button" aria-pressed="true">Auto refresh: On</button>
-        <button id="refresh" class="button" type="button">Refresh</button>
-        <button id="addCluster" class="button button-primary" type="button">Register cluster</button>
-      </div>
-    </div>
+    <div id="globalNotice" class="notice" role="status" aria-live="polite" hidden></div>
+    <div id="globalError" class="notice" data-kind="error" role="alert" hidden></div>
 
-    <div class="metrics" aria-label="Combined totals">
-      <div class="metric"><div class="metric-label">Clusters</div><strong id="totalClusters" class="metric-value">–</strong><small id="clusterBreakdown" class="metric-note">– approved · – pending</small></div>
-      <div class="metric"><div class="metric-label">Accounts</div><strong id="totalAccounts" class="metric-value">–</strong></div>
-      <div class="metric"><div class="metric-label">Current points</div><strong id="totalPoints" class="metric-value">–</strong></div>
-      <div class="metric"><div class="metric-label">Today gains</div><strong id="todayGains" class="metric-value">–</strong></div>
-      <div id="metricYesterday" class="metric"><div class="metric-label">Yesterday gains</div><strong id="yesterdayGains" class="metric-value">–</strong></div>
-    </div>
+    <!-- 1. Home Overview -->
+    <section id="homeView" class="route-view"></section>
 
-    <section class="history-panel" aria-labelledby="historyTitle">
-      <div class="history-head"><h2 id="historyTitle">Point history</h2><div class="range-switch" role="group" aria-label="Point history range"><button class="range-button" type="button" data-days="7" aria-pressed="false">7 days</button><button class="range-button" type="button" data-days="30" aria-pressed="true">30 days</button></div></div>
-      <div id="historyChart" role="img" aria-label="Combined points over the last 30 Rewards days"></div>
-    </section>
+    <!-- 2. Accounts & 10-Cycle List -->
+    <section id="accountsView" class="route-view" hidden></section>
 
-    <section class="status-panel" aria-labelledby="accountStatusTitle">
-      <div class="status-head"><h2 id="accountStatusTitle">Account status</h2><div id="accountStatusCounts" class="status-counts" aria-live="polite"></div></div>
-    </section>
+    <!-- 3. Rewards Calendar through 2030 -->
+    <section id="rewardsView" class="route-view" hidden></section>
 
-    <section id="clusterEditor" class="editor" aria-labelledby="editorTitle" hidden>
-      <div class="editor-head">
-        <div><h2 id="editorTitle">Register a cluster</h2><p id="editorDescription">Create a pending entry, then paste its cluster ID into the sender dashboard.</p></div>
-        <button id="closeEditor" class="editor-close" type="button" aria-label="Close form">×</button>
-      </div>
-      <form id="clusterForm" class="editor-form">
-        <label class="field">Cluster name<input id="clusterName" maxlength="120" required placeholder="e.g. home-server"></label>
-        <div id="clusterIdField" class="field"><span class="field-label"><label for="clusterId">Cluster ID</label><span class="help-tip"><button type="button" aria-label="Cluster ID help" aria-describedby="clusterIdHelp">i</button><span id="clusterIdHelp" role="tooltip">Use the sender’s existing ID to register a cluster before its first snapshot.</span></span></span><input id="clusterId" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Leave blank to generate one"></div>
-        <div class="editor-actions"><button id="saveCluster" class="button button-primary" type="submit">Create pending cluster</button><button id="cancelEditor" class="button" type="button">Cancel</button></div>
-      </form>
-      <div id="editorResult" class="editor-result" role="status" aria-live="polite" hidden></div>
-    </section>
+    <!-- 4. Clusters Management -->
+    <section id="clustersView" class="route-view" hidden></section>
 
-    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-
-    <section id="pendingSection" class="section" aria-labelledby="pendingTitle" hidden>
-      <div class="section-head"><h2 id="pendingTitle" class="section-title">Awaiting approval</h2><span id="pendingCount" class="section-count"></span></div>
-      <p class="section-copy">New cluster snapshots stay out of the dashboard totals until approved. Account details are not retained while a cluster is pending.</p>
-      <div id="pendingClusters" class="pending-list"></div>
-    </section>
-
-    <section class="section" aria-labelledby="clustersTitle">
-      <div class="section-head"><h2 id="clustersTitle" class="section-title">Approved clusters</h2><span id="snapshotCount" class="section-count">–</span></div>
-      <div class="data-controls">
-        <label class="control-field control-search">Search account email<input id="accountSearch" type="search" placeholder="name@example.com" autocomplete="off"></label>
-        <label class="control-field">Filter status<select id="statusFilter"><option value="all">All statuses</option><option value="success">Success</option><option value="error">Error</option><option value="running">Running</option><option value="other">Other</option></select></label>
-        <label class="control-field">Sort accounts<select id="accountSort"><option value="points">Highest points</option><option value="lastRun">Most recent run</option></select></label>
-        <button id="toggleAll" class="button" type="button">Expand all</button>
-      </div>
-      <div id="clusters" class="cluster-list"><div class="empty"><strong>Loading clusters</strong>Receiving the latest snapshot state.</div></div>
-    </section>
-    <div id="error" class="notice" data-kind="error" role="alert" hidden></div>
+    <!-- 5. System Settings & Planner Configuration -->
+    <section id="settingsView" class="route-view" hidden></section>
   </main>
 
-  <script>
-    const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-    const fmt = (value) => Number(value || 0).toLocaleString();
-    const date = (value) => value ? new Date(value).toLocaleString() : "Awaiting first snapshot";
-    const $ = (selector, parent = document) => parent.querySelector(selector);
-    let editId = "";
-    let lastDashboardData = "";
-    const expandedClusters = new Set();
-    const expandedTasks = new Set();
-    let selectedHistoryDays = 30;
-    let autoRefreshEnabled = true;
-    let loading = false;
-
-    async function request(url, options = {}) {
-      const response = await fetch(url, { cache: "no-store", ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
-      if (response.status === 401) { location.replace("/login"); throw new Error("Your session has expired."); }
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
-      return data;
-    }
-
-    function accountStatus(account) {
-      const status = String(account.status || "").toLowerCase();
-      const outcome = String(account.lastOutcome || "").toLowerCase();
-      if (/running|started|in.progress/.test(status)) return "running";
-      if (/error|fail/.test(status) || (account.lastError && !/success|complete/.test(outcome))) return "error";
-      if (/success|complete/.test(status) || /success|complete/.test(outcome)) return "success";
-      return "other";
-    }
-
-    function accountRow(account) {
-      const activities = Array.isArray(account.activities) ? account.activities : [];
-      const kind = accountStatus(account);
-      const errorMessage = account.lastError || account.lastOutcome || account.status || "Account reported an error.";
-      const errorTip = kind === "error" ? `<span class="error-detail" tabindex="0" role="img" aria-label="Error details: ${esc(errorMessage)}" title="${esc(errorMessage)}" data-error="${esc(errorMessage)}">!</span>` : "";
-      const taskHtml = activities.length
-        ? `<details class="tasks" data-task-key="${esc(`${account.cluster || ""}:${account.email || ""}`)}" ${expandedTasks.has(`${account.cluster || ""}:${account.email || ""}`) ? "open" : ""}><summary>${activities.length} tasks</summary><div class="task-list">${activities.map((task) => `<div class="task"><span>${esc(task.title || task.activity || "Task")}</span><b>${esc(task.status || "unknown")}${task.pointsGained != null ? ` · ${fmt(task.pointsGained)} pts` : ""}</b></div>`).join("")}</div></details>`
-        : "–";
-      return `<tr><td>${esc(account.email)}</td><td>${esc(account.cluster)}</td><td class="mono">${fmt(account.lastPoints)}</td><td class="mono">${account.lastGained == null ? "–" : `+${fmt(account.lastGained)}`}</td><td><span class="status ${kind}">${esc(account.status || "unknown")}</span>${errorTip}</td><td>${taskHtml}</td><td class="mono">${esc(date(account.lastEndAt))}</td></tr>`;
-    }
-
-    function renderPending(items) {
-      const section = $("#pendingSection");
-      const host = $("#pendingClusters");
-      section.hidden = items.length === 0;
-      $("#pendingCount").textContent = `${fmt(items.length)} pending`;
-      host.innerHTML = items.map((cluster) => `<div class="pending-row" data-id="${esc(cluster.id)}">
-        <div><div class="pending-name">${esc(cluster.name)}</div><div class="pending-meta">${esc(date(cluster.receivedAt))}</div></div>
-        <code class="pending-id">ID · ${esc(cluster.id)}</code>
-        <span class="pending-count">${fmt(cluster.accountCount)} accounts reported</span>
-        <div class="pending-actions"><button class="button button-small" type="button" data-action="copy" data-id="${esc(cluster.id)}">Copy ID</button><button class="button button-small button-approve" type="button" data-action="approve" data-id="${esc(cluster.id)}">Approve</button><button class="button button-small button-danger" type="button" data-action="delete" data-id="${esc(cluster.id)}">Delete</button></div>
-      </div>`).join("");
-    }
-
-    function renderClusters(clusters) {
-      const host = $("#clusters");
-      if (!clusters.length) {
-        host.innerHTML = `<div class="empty"><strong>No approved clusters yet</strong>Register a cluster or approve one after its first snapshot arrives.</div>`;
-        updateToggleAllLabel();
-        return;
-      }
-      const query = $("#accountSearch").value.trim().toLowerCase();
-      const statusFilter = $("#statusFilter").value;
-      const sortBy = $("#accountSort").value;
-      let filteredCount = 0;
-      const html = clusters.map((cluster) => {
-        const payload = cluster.payload || {};
-        const allAccounts = Array.isArray(payload.accounts) ? payload.accounts : [];
-        const accounts = allAccounts.filter((account) => (!query || String(account.email || "").toLowerCase().includes(query)) && (statusFilter === "all" || accountStatus(account) === statusFilter));
-        if ((query || statusFilter !== "all") && !accounts.length) return "";
-        filteredCount += accounts.length;
-        accounts.sort((a, b) => sortBy === "lastRun"
-          ? (Date.parse(b.lastEndAt || b.lastStartAt || 0) || 0) - (Date.parse(a.lastEndAt || a.lastStartAt || 0) || 0)
-          : (Number(b.lastPoints) || 0) - (Number(a.lastPoints) || 0));
-        const points = accounts.reduce((sum, account) => sum + (Number(account.lastPoints) || 0), 0);
-        const gains = accounts.reduce((sum, account) => sum + (Number(account.lastGained) || 0), 0);
-        const presence = cluster.online ? "online" : "offline";
-        const seen = cluster.lastSeenMinutes == null ? "No snapshot received" : `Seen ${fmt(cluster.lastSeenMinutes)}m ago`;
-        return `<details class="cluster" data-id="${esc(cluster.id)}" ${expandedClusters.has(cluster.id) ? "open" : ""}>
-          <summary><div><div class="cluster-name">${esc(cluster.name)}<span class="online-badge ${presence}">${presence === "online" ? "Online" : "Offline"}</span></div><div class="cluster-meta">${esc(seen)} · bot ${esc(payload.status?.version || "version unknown")}</div></div>
-            <div class="cluster-summary-stats"><div class="cluster-stat"><label>Accounts</label><strong>${fmt(accounts.length)}</strong></div><div class="cluster-stat"><label>Current points</label><strong>${fmt(points)}</strong></div><div class="cluster-stat"><label>Recent gains</label><strong>+${fmt(gains)}</strong></div></div><span class="chevron" aria-hidden="true">›</span></summary>
-          <div class="cluster-body"><div class="cluster-toolbar"><code class="cluster-id">ID · ${esc(cluster.id)}</code><div class="row-actions"><button class="button button-small" type="button" data-action="edit" data-id="${esc(cluster.id)}" data-name="${esc(cluster.name)}">Edit name</button><button class="button button-small button-danger" type="button" data-action="delete" data-id="${esc(cluster.id)}" data-name="${esc(cluster.name)}">Delete cluster</button></div></div>
-            <div class="table-wrap"><table><thead><tr><th>Account</th><th>Cluster</th><th>Points</th><th>Last gain</th><th>Status</th><th>Tasks</th><th>Last run</th></tr></thead><tbody>${accounts.length ? accounts.map(accountRow).join("") : '<tr><td colspan="7">No accounts in this snapshot.</td></tr>'}</tbody></table></div>
-          </div>
-        </details>`;
-      }).join("");
-      host.innerHTML = html || `<div class="empty"><strong>No matching accounts</strong>Try a different email or status filter.</div>`;
-      const filterActive = Boolean(query) || statusFilter !== "all";
-      $("#snapshotCount").textContent = `${fmt(filteredCount)}${filterActive ? " matching" : ""} account rows`;
-      updateToggleAllLabel();
-    }
-
-    function renderHistory(history) {
-      const host = $("#historyChart");
-      const rows = (Array.isArray(history) ? history : []).slice(-selectedHistoryDays);
-      const values = rows.map((row) => row.points != null && Number.isFinite(Number(row.points)) ? Number(row.points) : null);
-      const known = values.filter((value) => value != null);
-      host.setAttribute("aria-label", `Combined points over the last ${selectedHistoryDays} Rewards days`);
-      if (!known.length) {
-        host.innerHTML = '<p class="history-empty">Point history will appear as clusters send daily account snapshots.</p>';
-        return;
-      }
-      const width = 840, height = 240, left = 62, right = 18, top = 18, bottom = 36;
-      const min = Math.min(...known), max = Math.max(...known);
-      const span = Math.max(1, max - min);
-      const low = Math.max(0, min - span * .12), high = max + span * .12 || 1;
-      const x = (i) => left + (rows.length < 2 ? (width - left - right) / 2 : i * (width - left - right) / (rows.length - 1));
-      const y = (v) => top + (high - v) * (height - top - bottom) / (high - low || 1);
-      const path = values.map((value, i) => value == null ? "" : `${i === 0 || values[i - 1] == null ? "M" : "L"}${x(i).toFixed(1)},${y(value).toFixed(1)}`).filter(Boolean).join(" ");
-      const lines = [0, 1, 2].map((i) => {
-        const value = high - (high - low) * i / 2;
-        const yy = y(value);
-        return `<line class="chart-grid" x1="${left}" y1="${yy}" x2="${width - right}" y2="${yy}"/><text class="chart-label" x="${left - 9}" y="${yy + 4}" text-anchor="end">${esc(fmt(Math.round(value)))}</text>`;
-      }).join("");
-      const step = Math.max(1, Math.ceil(rows.length / 6));
-      const labels = rows.map((row, i) => i % step === 0 || i === rows.length - 1 ? `<text class="chart-label" x="${x(i)}" y="${height - 8}" text-anchor="middle">${esc(row.day.slice(5))}</text>` : "").join("");
-      const points = rows.map((row, i) => values[i] == null ? "" : `<circle class="chart-point" cx="${x(i)}" cy="${y(values[i])}" r="4" tabindex="0" aria-label="${esc(row.day)}: ${fmt(values[i])} points"><title>${esc(row.day)} · ${fmt(values[i])} points</title></circle>`).join("");
-      host.innerHTML = `<svg class="point-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Combined points over the last ${selectedHistoryDays} Rewards days">${lines}<path class="chart-line" d="${path}"/>${points}${labels}</svg>`;
-    }
-
-    function updateToggleAllLabel() {
-      const clusters = [...$("#clusters").querySelectorAll("details.cluster")];
-      const allOpen = clusters.length > 0 && clusters.every((cluster) => cluster.open);
-      $("#toggleAll").textContent = allOpen ? "Collapse all" : "Expand all";
-      $("#toggleAll").setAttribute("aria-expanded", String(allOpen));
-    }
-
-    function renderStatusSummary(counts = {}) {
-      const labels = [["success", "Success"], ["error", "Error"], ["running", "Running"], ["other", "Other"]];
-      $("#accountStatusCounts").innerHTML = labels.map(([key, label]) => `<span class="status-count ${key}">${label}<b>${fmt(counts[key] || 0)}</b></span>`).join("");
-    }
-
-    function render(data) {
-      const dashboardData = JSON.stringify(data);
-      if (dashboardData === lastDashboardData) {
-        $("#updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
-        $("#connection").textContent = "Receiving";
-        $("#connectionDot").classList.remove("offline");
-        $("#error").hidden = true;
-        return;
-      }
-      lastDashboardData = dashboardData;
-      $("#totalClusters").textContent = fmt(data.totals.clusters);
-      $("#clusterBreakdown").textContent = `${fmt(data.totals.online)} online · ${fmt(data.totals.offline)} offline`;
-      $("#totalAccounts").textContent = fmt(data.totals.accounts);
-      $("#totalPoints").textContent = fmt(data.totals.points);
-      $("#todayGains").textContent = `+${fmt(data.totals.todayGains)}`;
-      $("#yesterdayGains").textContent = `+${fmt(data.totals.yesterdayGains)}`;
-      $("#snapshotCount").textContent = `${fmt(data.totals.accounts)} account rows`;
-      $("#updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
-      $("#connection").textContent = "Receiving";
-      $("#connectionDot").classList.remove("offline");
-      $("#error").hidden = true;
-      renderStatusSummary(data.totals.statusCounts);
-      renderHistory(data.pointHistory);
-      renderPending(data.pendingClusters || []);
-      renderClusters(data.clusters || []);
-    }
-
-    $("#clusters").addEventListener("toggle", (event) => {
-      const details = event.target;
-      if (!details.matches("details.cluster, details.tasks")) return;
-      if (details.matches(".cluster")) {
-        if (details.open) expandedClusters.add(details.dataset.id);
-        else expandedClusters.delete(details.dataset.id);
-      } else {
-        if (details.open) expandedTasks.add(details.dataset.taskKey);
-        else expandedTasks.delete(details.dataset.taskKey);
-      }
-      updateToggleAllLabel();
-    }, true);
-
-    async function load() {
-      if (loading) return;
-      loading = true;
-      try { render(await request("/api/dashboard")); }
-      catch (error) {
-        if (error.message === "Your session has expired.") return;
-        $("#connection").textContent = "Offline";
-        $("#connectionDot").classList.add("offline");
-        $("#error").textContent = `Could not load cluster data: ${error.message}`;
-        $("#error").hidden = false;
-      } finally { loading = false; }
-    }
-
-    function showNotice(message, kind = "success") {
-      const notice = $("#notice");
-      notice.textContent = message;
-      notice.dataset.kind = kind;
-      notice.hidden = false;
-      window.clearTimeout(showNotice.timer);
-      showNotice.timer = window.setTimeout(() => { notice.hidden = true; }, 6500);
-    }
-
-    function openEditor(cluster = null) {
-      editId = cluster?.id || "";
-      $("#editorTitle").textContent = editId ? "Rename cluster" : "Register a cluster";
-      $("#editorDescription").textContent = editId
-        ? "Change the label shown here. The sender’s stable ID and snapshots stay linked."
-        : "Reserve a pending entry. Paste its cluster ID into the sender dashboard to link it.";
-      $("#clusterName").value = cluster?.name || "";
-      $("#clusterId").value = "";
-      $("#clusterIdField").hidden = Boolean(editId);
-      $("#saveCluster").textContent = editId ? "Save name" : "Create pending cluster";
-      $("#editorResult").hidden = true;
-      $("#clusterEditor").hidden = false;
-      $("#clusterName").focus();
-      $("#clusterEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-
-    function closeEditor() { $("#clusterEditor").hidden = true; editId = ""; }
-
-    $("#clusterForm").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const save = $("#saveCluster");
-      save.disabled = true;
-      try {
-        if (editId) {
-          const result = await request(`/api/clusters/${encodeURIComponent(editId)}`, { method: "PATCH", body: JSON.stringify({ name: $("#clusterName").value.trim() }) });
-          closeEditor();
-          showNotice(`Cluster renamed to “${result.cluster.name}”.`);
-        } else {
-          const result = await request("/api/clusters", { method: "POST", body: JSON.stringify({ name: $("#clusterName").value.trim(), clusterId: $("#clusterId").value.trim() }) });
-          $("#editorResult").innerHTML = `Pending cluster registered. Copy this ID into its sender dashboard: <code>${esc(result.cluster.id)}</code> <button class="button button-small" type="button" id="copyCreatedId">Copy ID</button>`;
-          $("#editorResult").hidden = false;
-          $("#clusterName").value = "";
-          $("#clusterId").value = "";
-          $("#clusterName").focus();
-          showNotice("Cluster registered and waiting for approval.");
-        }
-        await load();
-      } catch (error) { showNotice(error.message, "error"); }
-      finally { save.disabled = false; }
-    });
-
-    $("#editorResult").addEventListener("click", async (event) => {
-      if (event.target.id !== "copyCreatedId") return;
-      const value = $("#editorResult code").textContent;
-      try { await navigator.clipboard.writeText(value); showNotice("Cluster ID copied."); }
-      catch { showNotice("Copy was blocked. Select the cluster ID and copy it manually.", "error"); }
-    });
-
-    $("#pendingClusters").addEventListener("click", async (event) => {
-      const button = event.target.closest("button[data-action]");
-      if (!button) return;
-      const { action, id } = button.dataset;
-      try {
-        if (action === "copy") {
-          await navigator.clipboard.writeText(id);
-          showNotice("Cluster ID copied.");
-          return;
-        }
-        if (action === "approve") {
-          button.disabled = true;
-          await request(`/api/clusters/${encodeURIComponent(id)}/approve`, { method: "POST", body: "{}" });
-          showNotice("Cluster approved. Its next snapshot will be added to the dashboard.");
-        } else if (action === "delete") {
-          const name = button.closest(".pending-row").querySelector(".pending-name").textContent;
-          if (!window.confirm(`Delete pending cluster “${name}” and revoke its ID?`)) return;
-          await request(`/api/clusters/${encodeURIComponent(id)}`, { method: "DELETE" });
-          showNotice("Pending cluster deleted. Its sender ID has been revoked.");
-        }
-        await load();
-      } catch (error) { showNotice(error.message, "error"); }
-      finally { button.disabled = false; }
-    });
-
-    $("#clusters").addEventListener("click", async (event) => {
-      const button = event.target.closest("button[data-action]");
-      if (!button) return;
-      const { action, id, name } = button.dataset;
-      if (action === "edit") { openEditor({ id, name }); return; }
-      if (action === "delete") {
-        if (!window.confirm(`Delete “${name}” and revoke its sender ID? Future snapshots from this sender will be rejected.`)) return;
-        button.disabled = true;
-        try {
-          await request(`/api/clusters/${encodeURIComponent(id)}`, { method: "DELETE" });
-          showNotice("Cluster deleted. Its sender ID has been revoked.");
-          await load();
-        } catch (error) { showNotice(error.message, "error"); }
-        finally { button.disabled = false; }
-      }
-    });
-
-    $("#addCluster").addEventListener("click", () => openEditor());
-    $("#closeEditor").addEventListener("click", closeEditor);
-    $("#cancelEditor").addEventListener("click", closeEditor);
-    $("#refresh").addEventListener("click", load);
-    $("#autoRefresh").addEventListener("click", (event) => {
-      autoRefreshEnabled = !autoRefreshEnabled;
-      event.currentTarget.setAttribute("aria-pressed", String(autoRefreshEnabled));
-      event.currentTarget.textContent = `Auto refresh: ${autoRefreshEnabled ? "On" : "Off"}`;
-    });
-    $("#accountSearch").addEventListener("input", () => { if (lastDashboardData) renderClusters(JSON.parse(lastDashboardData).clusters || []); });
-    $("#statusFilter").addEventListener("change", () => { if (lastDashboardData) renderClusters(JSON.parse(lastDashboardData).clusters || []); });
-    $("#accountSort").addEventListener("change", () => { if (lastDashboardData) renderClusters(JSON.parse(lastDashboardData).clusters || []); });
-    $(".range-switch").addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-days]");
-      if (!button) return;
-      selectedHistoryDays = Number(button.dataset.days);
-      $(".range-switch").querySelectorAll("button").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
-      if (lastDashboardData) renderHistory(JSON.parse(lastDashboardData).pointHistory);
-    });
-    $("#toggleAll").addEventListener("click", () => {
-      const clusters = [...$("#clusters").querySelectorAll("details.cluster")];
-      const shouldOpen = !clusters.every((cluster) => cluster.open);
-      for (const cluster of clusters) {
-        cluster.open = shouldOpen;
-        if (shouldOpen) expandedClusters.add(cluster.dataset.id);
-        else expandedClusters.delete(cluster.dataset.id);
-      }
-      updateToggleAllLabel();
-    });
-    $("#logout").addEventListener("click", async () => { try { await fetch("/api/logout", { method: "POST" }); } finally { location.replace("/login"); } });
-    load();
-    setInterval(() => { if (autoRefreshEnabled && !document.hidden) load(); }, 15000);
-  </script>
+  <script src="/i18n.js" defer></script>
+  <script src="/icons.js" defer></script>
+  <script src="/app.js" defer></script>
 </body>
 </html>

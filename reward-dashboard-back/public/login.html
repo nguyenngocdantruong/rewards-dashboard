@@ -1,61 +1,58 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10151b">
+  <meta name="theme-color" content="#090d14">
   <meta name="robots" content="noindex,nofollow">
-  <title>Sign in · Rewards Central</title>
+  <title>Rewards Central</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/login.css">
   <script src="/login.js" defer></script>
 </head>
 <body>
-  <main class="login-shell">
-    <section class="intro" aria-labelledby="intro-title">
-      <a class="brand" href="/login" aria-label="Rewards Central sign in">
-        <span class="brand-mark" aria-hidden="true">R</span>
-        <span>Rewards Central</span>
-      </a>
-      <div class="intro-copy">
-        <h1 id="intro-title">Every cluster,<br><span>in one place.</span></h1>
-        <p class="intro-description">A central view of account balances, point totals, runs, and task activity across your Rewards servers.</p>
-      </div>
-      <div class="intro-foot"><span>REWARDS CENTRAL</span><span>SELF-HOSTED WORKSPACE</span></div>
-    </section>
+  <div class="prism-bg" aria-hidden="true"></div>
 
-    <section class="login-side" aria-labelledby="login-title">
-      <div class="login-card">
-        <div class="card-heading">
-          <div class="card-title-row">
-            <svg class="lock-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
-            <h2 id="login-title">Welcome back</h2>
+  <main class="login-stage">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="card-top">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">R</span>
+          <h1 id="login-title">Rewards Central</h1>
+        </div>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="vi" aria-pressed="true">VI</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+
+      <form id="loginForm" novalidate>
+        <div class="field">
+          <label for="username" data-key="username">Tên đăng nhập</label>
+          <div class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+            <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
           </div>
-          <p class="card-description">Sign in to view your connected clusters.</p>
         </div>
 
-        <form id="loginForm" novalidate>
-          <label for="username">Username</label>
-          <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
-
-          <label for="password">Password</label>
-          <div class="password-wrap">
+        <div class="field">
+          <label for="password" data-key="password">Mật khẩu</label>
+          <div class="input-wrap">
+            <svg class="field-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
             <input id="password" name="password" type="password" autocomplete="current-password" required>
-            <button class="reveal" id="revealPassword" type="button" aria-label="Show password" aria-pressed="false">
+            <button class="reveal" id="revealPassword" type="button" aria-label="Hiện mật khẩu" aria-pressed="false">
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
             </button>
           </div>
+        </div>
 
-          <p class="form-error" id="loginError" role="alert" hidden></p>
-          <button class="submit" id="submitLogin" type="submit">
-            <span class="submit-label">Sign in</span>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-          </button>
-        </form>
+        <p class="form-error" id="loginError" role="alert" hidden></p>
 
-        <p class="secure-note"><span class="secure-dot"></span>Private dashboard · encrypted connection</p>
-      </div>
-      <footer class="mobile-foot">REWARDS CENTRAL <span>·</span> SELF-HOSTED WORKSPACE</footer>
+        <button class="submit" id="submitLogin" type="submit">
+          <span class="submit-label" data-key="submit">Đăng nhập</span>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+      </form>
     </section>
   </main>
 </body>

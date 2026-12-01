@@ -33,3 +33,4 @@ yarn-error.log*
 
 # Development resources
 dev-resources/
+.impeccable/review/

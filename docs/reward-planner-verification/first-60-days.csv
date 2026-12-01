@@ -1,0 +1,21 @@
+day,clusterId,rewardId,before,cost,support,after,expiresDay,reserve,reason
+0,cluster-1,basic,4261,3000,0,1261,3,12780,Duy trì chu kỳ bằng quà thường.
+3,cluster-2,basic,4382,3000,0,1382,6,13380,Duy trì chu kỳ bằng quà thường.
+6,cluster-3,basic,3276,3000,0,276,9,13980,Duy trì chu kỳ bằng quà thường.
+9,cluster-5,basic,2955,3000,45,0,12,14625,Hỗ trợ cho quà thường để giữ chu kỳ.
+12,cluster-1,basic,3061,3000,0,61,15,15225,Duy trì chu kỳ bằng quà thường.
+15,cluster-6,basic,3354,3000,0,354,18,15825,Duy trì chu kỳ bằng quà thường.
+18,cluster-7,basic,3769,3000,0,769,21,16425,Duy trì chu kỳ bằng quà thường.
+21,cluster-8,basic,4125,3000,0,1125,24,17025,Duy trì chu kỳ bằng quà thường.
+24,cluster-2,basic,4532,3000,0,1532,27,17625,Duy trì chu kỳ bằng quà thường.
+27,cluster-4,basic,4508,3000,0,1508,30,18225,Duy trì chu kỳ bằng quà thường.
+30,cluster-3,basic,3876,3000,0,876,33,18825,Duy trì chu kỳ bằng quà thường.
+33,cluster-5,basic,3600,3000,0,600,36,19425,Duy trì chu kỳ bằng quà thường.
+36,cluster-1,basic,3661,3000,0,661,39,20025,Duy trì chu kỳ bằng quà thường.
+39,cluster-6,basic,3954,3000,0,954,42,20625,Duy trì chu kỳ bằng quà thường.
+42,cluster-7,basic,4369,3000,0,1369,45,21225,Duy trì chu kỳ bằng quà thường.
+45,cluster-8,basic,4725,3000,0,1725,48,21825,Duy trì chu kỳ bằng quà thường.
+48,cluster-2,basic,5132,3000,0,2132,51,22425,Duy trì chu kỳ bằng quà thường.
+51,cluster-4,basic,5108,3000,0,2108,54,23025,Duy trì chu kỳ bằng quà thường.
+54,cluster-3,basic,4476,3000,0,1476,57,23625,Duy trì chu kỳ bằng quà thường.
+57,cluster-5,basic,4200,3000,0,1200,60,24225,Duy trì chu kỳ bằng quà thường.

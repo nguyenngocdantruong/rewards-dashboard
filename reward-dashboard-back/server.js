@@ -19,6 +19,9 @@ const SESSION_COOKIE = "rewards_central_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const sessions = new Map();
 const loginFailures = new Map();
+const CALC_SECRET = crypto.randomBytes(32);
+const calcRateBuckets = new Map();
+const usedChallengeNonces = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(path.join(DATA_DIR, "aggregator.sqlite"));
 db.exec(`CREATE TABLE IF NOT EXISTS clusters (
@@ -69,6 +72,10 @@ const recordRevocation = db.prepare("INSERT INTO revoked_clusters (cluster_id, s
 const isRevokedId = db.prepare("SELECT 1 AS found FROM revoked_clusters WHERE cluster_id = ? LIMIT 1");
 const isRevokedSource = db.prepare("SELECT 1 AS found FROM revoked_clusters WHERE source_name = ? AND source_name != '' LIMIT 1");
 const deleteCluster = db.prepare("DELETE FROM clusters WHERE cluster_id = ?");
+
+const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
+const planner = require("./lib/planner");
+const rewardPlanner = require("./lib/planner-store")(db, () => getApprovedClusters.all(), { uploadsDir: UPLOADS_DIR });
 
 function validClusterId(value) {
   return /^[A-Za-z0-9_-]{8,120}$/.test(String(value || ""));
@@ -139,6 +146,39 @@ function recordLoginFailure(req, success) {
   const existing = loginFailures.get(key) || { count: 0, resetAt: Date.now() + 15 * 60 * 1000 };
   existing.count += 1;
   loginFailures.set(key, existing);
+}
+function checkRateLimit(bucketKey, maxRequests, windowMs) {
+  const now = Date.now();
+  if (calcRateBuckets.size > 5000) {
+    for (const [k, v] of calcRateBuckets) { if (v.resetAt <= now) calcRateBuckets.delete(k); }
+  }
+  let entry = calcRateBuckets.get(bucketKey);
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + windowMs };
+    calcRateBuckets.set(bucketKey, entry);
+  }
+  entry.count += 1;
+  if (entry.count > maxRequests) {
+    return { limited: true, retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  return { limited: false, retryAfterSec: 0 };
+}
+function signCalcToken(payload) {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", CALC_SECRET).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+function verifyCalcToken(token) {
+  if (typeof token !== "string" || !token.includes(".")) return null;
+  const [encoded, sig] = token.split(".");
+  if (!encoded || !sig) return null;
+  const expected = crypto.createHmac("sha256", CALC_SECRET).update(encoded).digest("base64url");
+  if (!safeEqual(sig, expected)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!payload || typeof payload.exp !== "number" || payload.exp <= Date.now()) return null;
+    return payload;
+  } catch { return null; }
 }
 function setSessionCookie(res, token) {
   res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${SESSION_TTL_MS / 1000}; HttpOnly; Secure; SameSite=Strict`);
@@ -347,16 +387,149 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.status, result.body);
     } catch (error) { return json(res, 400, { error: error.message }); }
   }
-  const loginFiles = new Set(["/login", "/login.css", "/login.js", "/favicon.svg"]);
+  if (pathname === "/api/public/challenge" && req.method === "GET") {
+    const ip = loginKey(req);
+    const rl = checkRateLimit(`ch:${ip}`, 20, 60 * 1000);
+    if (rl.limited) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      return json(res, 429, { error: "Quá nhiều yêu cầu. Vui lòng thử lại sau vài giây." });
+    }
+    const a = crypto.randomInt(2, 16);
+    const b = crypto.randomInt(2, 16);
+    const nonce = crypto.randomBytes(8).toString("hex");
+    const token = signCalcToken({ kind: "challenge", ans: a + b, ip, nonce, exp: Date.now() + 10 * 60 * 1000 });
+    return json(res, 200, { question: `${a} + ${b} = ?`, token });
+  }
+  if (pathname === "/api/public/verify" && req.method === "POST") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
+    const ip = loginKey(req);
+    const rl = checkRateLimit(`vf:${ip}`, 20, 60 * 1000);
+    if (rl.limited) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      return json(res, 429, { error: "Quá nhiều lần thử. Vui lòng chờ vài giây." });
+    }
+    try {
+      const body = await readBody(req, 4096);
+      const payload = verifyCalcToken(body.token);
+      if (!payload || payload.kind !== "challenge" || payload.ip !== ip) {
+        return json(res, 400, { error: "Mã xác minh đã hết hạn. Vui lòng lấy câu hỏi mới." });
+      }
+      const now = Date.now();
+      for (const [k, exp] of usedChallengeNonces) { if (exp <= now) usedChallengeNonces.delete(k); }
+      if (usedChallengeNonces.has(payload.nonce)) {
+        return json(res, 400, { error: "Mã xác minh đã được sử dụng. Vui lòng lấy câu hỏi mới." });
+      }
+      if (Number(body.answer) !== payload.ans) {
+        return json(res, 400, { error: "Kết quả chưa đúng. Vui lòng thử lại." });
+      }
+      usedChallengeNonces.set(payload.nonce, payload.exp);
+      const expiresAt = now + 20 * 60 * 1000;
+      const passToken = signCalcToken({ kind: "pass", ip, exp: expiresAt });
+      return json(res, 200, { ok: true, passToken, expiresAt });
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+  if (pathname === "/api/public/calculate" && req.method === "POST") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
+    const ip = loginKey(req);
+    const rl = checkRateLimit(`calc:${ip}`, 25, 60 * 1000);
+    if (rl.limited) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      return json(res, 429, { error: "Quá nhiều yêu cầu tính toán. Vui lòng thử lại sau vài giây." });
+    }
+    try {
+      const body = await readBody(req, 64 * 1024);
+      const passToken = body.passToken || String(req.headers["x-calc-pass"] || "");
+      const pass = verifyCalcToken(passToken);
+      if (!pass || pass.kind !== "pass" || pass.ip !== ip) {
+        return json(res, 403, { error: "Vui lòng hoàn thành xác minh chống spam trước khi tính toán.", requireVerify: true });
+      }
+      if (!Array.isArray(body.wallets) || body.wallets.length > 200) {
+        return json(res, 400, { error: "Danh sách tài khoản tối đa 200 mục." });
+      }
+      const wallets = body.wallets.map((item, idx) => {
+        const raw = item?.balance;
+        const balance = (typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")) &&
+          Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : null;
+        return {
+          id: String(idx),
+          name: String(item?.name || "").trim().slice(0, 80) || `Account ${idx + 1}`,
+          clusterName: "",
+          selected: true,
+          balance,
+        };
+      });
+      return json(res, 200, planner.analyze(wallets, body.config || {}));
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+  const loginFiles = new Set(["/login", "/login.css", "/login.js"]);
+  const publicFiles = new Set(["/caculate", "/calculate", "/caculate.js", "/app.css", "/i18n.js", "/icons.js", "/favicon.svg"]);
   if (loginFiles.has(pathname)) {
     if (webSession(req)) {
       res.writeHead(302, { ...securityHeaders(), Location: "/", "Cache-Control": "no-store" });
       return res.end();
     }
-  } else if (!webSession(req)) {
+  } else if (!publicFiles.has(pathname) && !webSession(req)) {
     if (pathname.startsWith("/api/")) return json(res, 401, { error: "Login required." });
     res.writeHead(302, { ...securityHeaders(), Location: "/login", "Cache-Control": "no-store" });
     return res.end();
+  }
+  if (pathname.startsWith("/api/reward-plan")) {
+    try {
+      const groupId = url.searchParams.get("groupId") || null;
+      if (pathname === "/api/reward-plan" && req.method === "GET") return json(res, 200, rewardPlanner.view(groupId));
+      if (pathname === "/api/reward-plan/report" && req.method === "GET") return json(res, 200, await rewardPlanner.analyze(groupId));
+      if (pathname === "/api/reward-plan/summary" && req.method === "GET") return json(res, 200, await rewardPlanner.analyzeAllSummary());
+      if (pathname === "/api/reward-plan/groups" && req.method === "GET") return json(res, 200, { groups: rewardPlanner.listGroups() });
+      if (pathname === "/api/reward-plan/redemptions" && req.method === "GET") return json(res, 200, { redemptions: rewardPlanner.listRedemptions(groupId) });
+      const grpMatch = pathname.match(/^\/api\/reward-plan\/groups\/([^/]+)$/);
+      const rdmMatch = pathname.match(/^\/api\/reward-plan\/redemptions\/([^/]+)$/);
+      if (["PUT", "POST", "PATCH", "DELETE"].includes(req.method)) {
+        if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
+        if (grpMatch && req.method === "DELETE") {
+          return json(res, 200, rewardPlanner.deleteGroup(decodeURIComponent(grpMatch[1])));
+        }
+        if (rdmMatch && req.method === "DELETE") {
+          return json(res, 200, rewardPlanner.deleteRedemption(decodeURIComponent(rdmMatch[1])));
+        }
+        const maxBytes = (pathname === "/api/reward-plan/groups" || grpMatch) ? 8 * 1024 * 1024 : 256 * 1024;
+        const body = await readBody(req, maxBytes);
+        if (pathname === "/api/reward-plan/groups" && req.method === "POST") return json(res, 201, rewardPlanner.createGroup(body));
+        if (grpMatch && req.method === "PATCH") return json(res, 200, rewardPlanner.updateGroup(decodeURIComponent(grpMatch[1]), body));
+        if (pathname === "/api/reward-plan" && req.method === "PUT") return json(res, 200, rewardPlanner.configure(body, groupId));
+        if (pathname === "/api/reward-plan/values" && req.method === "PUT") return json(res, 200, rewardPlanner.saveRewardValues(body, groupId));
+        if (pathname === "/api/reward-plan/redemptions" && req.method === "POST") return json(res, 201, rewardPlanner.createRedemption(body, groupId));
+        if (rdmMatch && req.method === "PATCH") return json(res, 200, rewardPlanner.updateRedemption(decodeURIComponent(rdmMatch[1]), body));
+      }
+      return json(res, 404, { error: "Route not found." });
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+  if (pathname.startsWith("/api/wishlist")) {
+    try {
+      const groupId = url.searchParams.get("groupId") || null;
+      const imgMatch = pathname.match(/^\/api\/wishlist\/images\/([a-zA-Z0-9_-]+\.(?:png|jpg|webp|gif))$/);
+      if (imgMatch && req.method === "GET") {
+        const filePath = path.join(UPLOADS_DIR, imgMatch[1]);
+        return fs.readFile(filePath, (err, content) => {
+          if (err) return json(res, 404, { error: "Image not found." });
+          const ext = path.extname(imgMatch[1]).toLowerCase();
+          const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : ext === ".gif" ? "image/gif" : "image/jpeg";
+          res.writeHead(200, { ...securityHeaders(), "Content-Type": mime, "Cache-Control": "private, max-age=86400", "Content-Length": content.length });
+          res.end(content);
+        });
+      }
+      if (pathname === "/api/wishlist" && req.method === "GET") return json(res, 200, { items: rewardPlanner.listWishlist(groupId) });
+      const itemMatch = pathname.match(/^\/api\/wishlist\/([^/]+)$/);
+      if (["POST", "PATCH", "DELETE"].includes(req.method)) {
+        if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
+        if (itemMatch && req.method === "DELETE") {
+          return json(res, 200, rewardPlanner.deleteWishlistItem(decodeURIComponent(itemMatch[1])));
+        }
+        const body = await readBody(req, 8 * 1024 * 1024);
+        if (pathname === "/api/wishlist" && req.method === "POST") return json(res, 201, rewardPlanner.createWishlistItem(body, groupId));
+        if (itemMatch && req.method === "PATCH") return json(res, 200, rewardPlanner.updateWishlistItem(decodeURIComponent(itemMatch[1]), body));
+      }
+      return json(res, 404, { error: "Route not found." });
+    } catch (error) { return json(res, 400, { error: error.message }); }
   }
   if (pathname === "/api/clusters" && req.method === "POST") {
     if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
@@ -415,7 +588,10 @@ const server = http.createServer(async (req, res) => {
     const row = getApprovedClusters.all().find((item) => item.name === name);
     return row ? json(res, 200, { name: row.name, id: row.id, receivedAt: row.receivedAt, lastSeenAt: row.lastSeenAt, payload: JSON.parse(row.payload || "{}") }) : json(res, 404, { error: "Cluster not found." });
   }
-  const file = pathname === "/" ? "index.html" : pathname === "/login" ? "login.html" : pathname.slice(1);
+  const file = pathname === "/" ? "index.html"
+    : pathname === "/login" ? "login.html"
+    : (pathname === "/caculate" || pathname === "/calculate") ? "caculate.html"
+    : pathname.slice(1);
   if (file.includes("..") || file.includes("\\")) return json(res, 400, { error: "Invalid path." });
   const filePath = path.join(PUBLIC_DIR, file);
   fs.readFile(filePath, (error, content) => {
