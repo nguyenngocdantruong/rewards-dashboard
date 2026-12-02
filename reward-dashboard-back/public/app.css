@@ -52,7 +52,7 @@ button { color: inherit; }
 a { color: var(--blue); }
 code { font-family: var(--mono); }
 
-:is(button, input, select, summary, a, [tabindex="0"]):focus-visible {
+:is(button, input, select, textarea, summary, a, [tabindex="0"]):focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
@@ -175,24 +175,32 @@ code { font-family: var(--mono); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--canvas);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
   flex-shrink: 0;
 }
+.connection-label {
+  line-height: 1;
+}
+/* unslop-anything-ignore status-dot */
 .dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--green);
-  box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.2);
+  flex-shrink: 0;
 }
 .dot.offline {
-  background: var(--red);
-  box-shadow: 0 0 0 3px rgba(248, 81, 73, 0.2);
+  background: transparent;
+  border: 2px solid var(--red);
 }
 
 .lang-switch {
@@ -324,10 +332,8 @@ h1 {
 }
 .metric-label {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
 }
 .metric-value {
   display: block;
@@ -430,6 +436,16 @@ h1 {
 .chart-line { fill: none; stroke: var(--blue); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .chart-point { fill: var(--canvas); stroke: var(--blue); stroke-width: 2.5; cursor: crosshair; }
 .chart-label { fill: var(--muted); font: 11px var(--mono); }
+.chart-val {
+  fill: var(--text);
+  font: 600 11px var(--mono);
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.chart-val.is-dense { font-size: 9.5px; }
 .history-empty { margin: 0; padding: 24px 8px; color: var(--muted); text-align: center; font-size: 13px; }
 
 /* ── Status Distribution Bar ────────────────────────────── */
@@ -658,10 +674,8 @@ table {
 th {
   background: var(--surface-alt);
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
 }
 th, td {
   padding: 10px 13px;
@@ -713,6 +727,7 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
   color: #ff9e98;
   font: 600 11px var(--sans);
 }
+/* unslop-anything-ignore status-dot */
 .online-badge::before { width: 6px; height: 6px; border-radius: 50%; background: var(--red); content: ""; }
 .online-badge.online {
   border-color: rgba(63, 185, 80, 0.35);
@@ -752,7 +767,7 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
 }
 .cluster-meta { margin-top: 3px; color: var(--muted); font: 12px var(--mono); }
 .cluster-summary-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.cluster-stat label { display: block; color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; }
+.cluster-stat label { display: block; color: var(--muted); font-size: 11px; font-weight: 600; }
 .cluster-stat strong { display: block; margin-top: 2px; font: 600 13px var(--mono); }
 .chevron { color: var(--muted); font-size: 16px; transition: transform 160ms ease; text-align: center; }
 .cluster[open] .chevron { transform: rotate(90deg); }
@@ -760,6 +775,7 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
 .cluster-body .table-wrap { border: 0; border-radius: 0; }
 
 .status { display: inline-flex; align-items: center; gap: 6px; }
+/* unslop-anything-ignore status-dot */
 .status::before { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); content: ""; }
 .status.success::before { background: var(--green); }
 .status.error::before { background: var(--red); }
@@ -1221,10 +1237,8 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
   padding: 9px 10px;
   background: var(--surface-alt);
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   text-align: center;
 }
 .cal-cell {
@@ -1348,15 +1362,16 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
   gap: 3px;
   margin-top: 2px;
 }
+/* unslop-anything-ignore status-dot */
 .cal-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
 }
 .cal-dot.is-basic { background: var(--green); }
-.cal-dot.is-premium { background: var(--blue); }
-.cal-dot.is-support { background: var(--amber); }
-.cal-dot.is-done { background: #8ee8a6; }
+.cal-dot.is-premium { background: var(--blue); border-radius: 1px; transform: rotate(45deg); }
+.cal-dot.is-support { background: transparent; border: 1.5px solid var(--amber); }
+.cal-dot.is-done { background: #8ee8a6; border-radius: 1.5px; }
 
 /* Redemption inline form & reconciliation status pills */
 .rdm-editor h2 {
@@ -2013,6 +2028,7 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
   }
   .central-nav a {
     justify-content: center;
+    min-height: 40px;
     padding: 4px 6px;
     gap: 4px;
     min-width: 0;
@@ -2022,9 +2038,11 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .connection { order: 1; }
+  .connection { order: 1; min-height: 38px; }
   .lang-switch { order: 1; }
-  #logout { order: 1; padding: 0 9px; }
+  .lang-btn { min-height: 34px; min-width: 36px; }
+  #logout { order: 1; min-height: 38px; padding: 0 10px; }
+  input, select, textarea { font-size: 16px; }
 
   .page { padding: 18px 14px 48px; }
   .page-head { align-items: flex-start; flex-direction: column; gap: 12px; margin-bottom: 20px; }

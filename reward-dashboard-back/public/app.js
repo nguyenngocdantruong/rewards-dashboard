@@ -58,6 +58,7 @@
   let selectedHistoryDays = prefs.defaultRange;
   let activeRoute = 'home';
   let dashboard = null;
+  let dashboardError = '';
   let sessionInfo = null;
   let lastUpdatedAt = null;
   let dashboardLoading = false;
@@ -96,6 +97,7 @@
   const GROUP_KEY = 'rewards_central_group_id';
   let activeGroupId = localStorage.getItem(GROUP_KEY) || '';
   let allGroupsSummary = null;
+  let groupsSummaryError = '';
   let planState = null;
   let planReport = null;
   let planEditing = false;
@@ -124,6 +126,7 @@
     grpEditorOpen = false;
     calSelectedDay = '';
     wlCategoryFilter = 'all';
+    syncUrlState();
     renderCurrentView();
     loadPlanner();
   }
@@ -222,14 +225,52 @@
     document.title = `${titles[activeRoute] || t('nav.home')} · Rewards Central`;
   }
 
+  function parseHash() {
+    const raw = (location.hash || '#home').replace(/^#/, '');
+    const qIdx = raw.indexOf('?');
+    const routePart = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).toLowerCase();
+    const params = new URLSearchParams(qIdx >= 0 ? raw.slice(qIdx + 1) : '');
+    const route = ['home', 'accounts', 'rewards', 'clusters', 'settings'].includes(routePart) ? routePart : 'home';
+    return {route, params};
+  }
+
   function resolveRoute() {
-    const raw = (location.hash || '#home').replace(/^#/, '').toLowerCase();
-    if (['home', 'accounts', 'rewards', 'clusters', 'settings'].includes(raw)) return raw;
-    return 'home';
+    return parseHash().route;
+  }
+
+  function syncUrlState(push = false) {
+    const params = new URLSearchParams();
+    if (activeRoute === 'rewards') {
+      if (rewardsSubTab === 'wishlist') params.set('tab', 'wishlist');
+      if (rewardsSubTab === 'wishlist' && wlCategoryFilter !== 'all') params.set('cat', wlCategoryFilter);
+    }
+    if ((activeRoute === 'rewards' || activeRoute === 'accounts' || activeRoute === 'settings') && activeGroupId) {
+      params.set('group', activeGroupId);
+    }
+    const qs = params.toString();
+    const nextHash = `#${activeRoute}${qs ? `?${qs}` : ''}`;
+    if (location.hash !== nextHash) {
+      if (push) location.hash = nextHash;
+      else history.replaceState(null, '', nextHash);
+    }
   }
 
   function navigate() {
-    activeRoute = resolveRoute();
+    const {route, params} = parseHash();
+    activeRoute = route;
+    if (route === 'rewards') {
+      const tab = params.get('tab');
+      rewardsSubTab = tab === 'wishlist' ? 'wishlist' : 'calendar';
+      const cat = params.get('cat');
+      wlCategoryFilter = (cat && WL_CATEGORIES.includes(cat)) ? cat : 'all';
+    }
+    const urlGroup = params.get('group');
+    if (urlGroup && urlGroup !== activeGroupId) {
+      activeGroupId = urlGroup;
+      localStorage.setItem(GROUP_KEY, urlGroup);
+      planState = null;
+      planReport = null;
+    }
     const views = {
       home: $('#homeView'),
       accounts: $('#accountsView'),
@@ -263,10 +304,10 @@
     const values = rows.map(row => row.points != null && Number.isFinite(Number(row.points)) ? Number(row.points) : null);
     const known = values.filter(v => v != null);
     if (!known.length) return `<p class="history-empty">${esc(t('home.history.empty'))}</p>`;
-    const width = 840, height = 230, left = 64, right = 18, top = 16, bottom = 34;
+    const width = 840, height = 248, left = 64, right = 30, top = 30, bottom = 36;
     const min = Math.min(...known), max = Math.max(...known);
     const span = Math.max(1, max - min);
-    const low = Math.max(0, min - span * 0.12), high = max + span * 0.12 || 1;
+    const low = Math.max(0, min - span * 0.14), high = max + span * 0.14 || 1;
     const x = i => left + (rows.length < 2 ? (width - left - right) / 2 : i * (width - left - right) / (rows.length - 1));
     const y = v => top + (high - v) * (height - top - bottom) / (high - low || 1);
     const pts = values.map((v, i) => v == null ? null : {x: x(i), y: y(v), v, day: rows[i].day});
@@ -283,10 +324,17 @@
     const step = Math.max(1, Math.ceil(rows.length / 6));
     const labels = rows.map((row, i) => (i % step === 0 || i === rows.length - 1)
       ? `<text class="chart-label" x="${x(i)}" y="${height - 8}" text-anchor="middle">${esc(row.day.slice(5))}</text>` : '').join('');
+    const dense = validPts.length > 14;
+    const valLabels = validPts.map((pt, idx) => {
+      const placeBelow = dense && idx % 2 === 1 && pt.y < height - bottom - 22;
+      const ly = placeBelow ? pt.y + 17 : Math.max(13, pt.y - 10);
+      const cls = dense ? 'chart-val is-dense' : 'chart-val';
+      return `<text class="${cls}" x="${pt.x.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle">${esc(fmtNumber(Math.round(pt.v), 0))}</text>`;
+    }).join('');
     const circles = pts.map(pt => !pt ? '' : `<circle class="chart-point" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.8" tabindex="0" aria-label="${esc(pt.day)}: ${fmtNumber(pt.v, 0)}"><title>${esc(pt.day)} · ${fmtNumber(pt.v, 0)}</title></circle>`).join('');
     return `<svg class="point-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(t('home.history.aria', {days: selectedHistoryDays}))}">
       <defs><linearGradient id="chartAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#58a6ff" stop-opacity="0.22"/><stop offset="100%" stop-color="#58a6ff" stop-opacity="0"/></linearGradient></defs>
-      ${lines}${areaPath ? `<path class="chart-area" d="${areaPath}"/>` : ''}<path class="chart-line" d="${linePath}"/>${circles}${labels}
+      ${lines}${areaPath ? `<path class="chart-area" d="${areaPath}"/>` : ''}<path class="chart-line" d="${linePath}"/>${circles}${valLabels}${labels}
     </svg>`;
   }
 
@@ -303,7 +351,8 @@
 
   function renderGroupAvatar(group, sizeCls = '') {
     if (group?.imageUrl) {
-      return `<img class="grp-avatar${sizeCls ? ' ' + sizeCls : ''}" src="${esc(group.imageUrl)}" alt="${esc(group.name)}">`;
+      const dim = sizeCls === 'lg' ? 32 : 22;
+      return `<img class="grp-avatar${sizeCls ? ' ' + sizeCls : ''}" src="${esc(group.imageUrl)}" alt="${esc(group.name)}" width="${dim}" height="${dim}">`;
     }
     return `<span class="grp-avatar is-fallback${sizeCls ? ' ' + sizeCls : ''}">${icon('gift', 'tone-blue')}</span>`;
   }
@@ -325,11 +374,11 @@
         </label>
         <div class="field rdm-note-field">
           <span>${esc(t('group.field.image'))}</span>
-          <div id="grpDropzone" class="wl-dropzone" tabindex="0">
+          <div id="grpDropzone" class="wl-dropzone" role="button" tabindex="0" aria-label="${esc(t('shop.dropzone.hint'))}">
             <input id="grpFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
             ${(grpDraft.imageData || (grpDraft.imageUrl && !grpDraft.removeImage))
               ? `<div class="wl-preview-wrap">
-                  <img class="wl-preview-img" src="${esc(grpDraft.imageData || grpDraft.imageUrl)}" alt="Preview">
+                  <img class="wl-preview-img" src="${esc(grpDraft.imageData || grpDraft.imageUrl)}" alt="Preview" width="120" height="80">
                   <button id="grpRemoveImg" class="button button-small button-danger" type="button">${icon('trash')}<span>${esc(t('shop.dropzone.remove'))}</span></button>
                 </div>`
               : `<div class="wl-drop-empty">${icon('image', 'tone-blue')}<span>${esc(t('shop.dropzone.hint'))}</span></div>`}
@@ -405,6 +454,12 @@
         } catch (err) { showNotice(err.message, 'error'); }
       };
       dz.addEventListener('click', e => { if (!e.target.closest('#grpRemoveImg')) fi.click(); });
+      dz.addEventListener('keydown', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('#grpRemoveImg')) {
+          e.preventDefault();
+          fi.click();
+        }
+      });
       fi.addEventListener('change', () => { if (fi.files?.[0]) handleImg(fi.files[0]); });
       dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('is-drag'); });
       dz.addEventListener('dragleave', () => dz.classList.remove('is-drag'));
@@ -460,6 +515,22 @@
 
   function renderHome() {
     const host = $('#homeView');
+    if (!dashboard && dashboardError) {
+      host.innerHTML = `<div class="page-head">
+          <div>
+            <h1>${esc(t('home.title'))}</h1>
+            <p>${esc(t('home.subtitle'))}</p>
+          </div>
+        </div>
+        <section class="panel">
+          <div class="plan-alert">
+            <div class="plan-alert-body">${icon('alert', 'tone-red')}<p>${esc(t('home.loadError', {msg: dashboardError}))}</p></div>
+            <button id="retryDashboard" class="button button-primary button-small" type="button">${esc(t('common.retry'))}</button>
+          </div>
+        </section>`;
+      $('#retryDashboard', host)?.addEventListener('click', () => { dashboardError = ''; loadDashboard(); loadPlanner(); loadAllGroupsSummary(); });
+      return;
+    }
     const totals = dashboard?.totals || {clusters: 0, online: 0, offline: 0, accounts: 0, points: 0, todayGains: 0, yesterdayGains: 0, statusCounts: {}};
     const sc = totals.statusCounts || {};
     const totalStatus = (sc.success || 0) + (sc.running || 0) + (sc.error || 0) + (sc.other || 0);
@@ -492,6 +563,8 @@
           <div class="summary-row-val">${fmtNumber(nx.before)} → ${fmtNumber(nx.after)}<small>${esc(supText)}</small></div>
         </button>`;
       }).join('')}</div>`;
+    } else if (groupsSummaryError) {
+      nextRewardHtml = `<div class="plan-alert"><div class="plan-alert-body">${icon('alert', 'tone-red')}<p>${esc(t('home.nextReward.error', {msg: groupsSummaryError}))}</p></div><button id="retryGroupsSummary" class="button button-small" type="button">${esc(t('common.retry'))}</button></div>`;
     } else if (planReport?.error) {
       nextRewardHtml = `<div class="plan-alert"><div class="plan-alert-body">${icon('alert', 'tone-amber')}<p>${esc(translateBackend(planReport.error))}</p></div><a class="button button-small" href="#settings">${esc(t('home.nextReward.configure'))}</a></div>`;
     }
@@ -593,7 +666,9 @@
         </section>
       </div>`;
 
-    $('#homeRefresh', host).addEventListener('click', () => { loadDashboard(); loadPlanner(); loadAllGroupsSummary(); });
+    $('#homeRefresh', host)?.addEventListener('click', () => { loadDashboard(); loadPlanner(); loadAllGroupsSummary(); });
+    $('#retryDashboard', host)?.addEventListener('click', () => { loadDashboard(); loadPlanner(); loadAllGroupsSummary(); });
+    $('#retryGroupsSummary', host)?.addEventListener('click', () => { groupsSummaryError = ''; renderHome(); loadAllGroupsSummary(); });
     host.querySelectorAll('[data-home-grp]').forEach(el => {
       el.addEventListener('click', () => {
         setActiveGroup(el.dataset.homeGrp);
@@ -1154,7 +1229,7 @@
                   </div>
                 </div>
                 <div class="cal-shop-items">${b.items.map(it => `<div class="cal-shop-item">
-                  ${it.imageUrl ? `<img class="shop-thumb-sm" src="${esc(it.imageUrl)}" alt="${esc(it.name)}">` : `<span class="shop-thumb-sm is-empty">${icon('bag', 'tone-muted')}</span>`}
+                  ${it.imageUrl ? `<img class="shop-thumb-sm" src="${esc(it.imageUrl)}" alt="${esc(it.name)}" width="28" height="28">` : `<span class="shop-thumb-sm is-empty">${icon('bag', 'tone-muted')}</span>`}
                   <div class="cal-shop-item-info"><strong>${esc(it.name)}</strong>${it.note ? `<small>${esc(it.note)}</small>` : ''}</div>
                   <span class="mono">${esc(fmtPriceRange(it.priceMin, it.priceMax))}</span>
                 </div>`).join('')}</div>
@@ -1311,11 +1386,11 @@
         </label>
         <div class="field rdm-note-field">
           <span>${esc(t('shop.field.image'))}</span>
-          <div id="wlDropzone" class="wl-dropzone" tabindex="0">
+          <div id="wlDropzone" class="wl-dropzone" role="button" tabindex="0" aria-label="${esc(t('shop.dropzone.hint'))}">
             <input id="wlFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
             ${(wlDraft.imageData || (wlDraft.imageUrl && !wlDraft.removeImage))
               ? `<div class="wl-preview-wrap">
-                  <img class="wl-preview-img" src="${esc(wlDraft.imageData || wlDraft.imageUrl)}" alt="Preview">
+                  <img class="wl-preview-img" src="${esc(wlDraft.imageData || wlDraft.imageUrl)}" alt="Preview" width="120" height="80">
                   <button id="wlRemoveImg" class="button button-small button-danger" type="button">${icon('trash')}<span>${esc(t('shop.dropzone.remove'))}</span></button>
                 </div>`
               : `<div class="wl-drop-empty">${icon('image', 'tone-blue')}<span>${esc(t('shop.dropzone.hint'))}</span></div>`}
@@ -1363,7 +1438,7 @@
         const cat = WL_CATEGORIES.includes(it.category) ? it.category : 'other';
         return `<article class="wl-card${isBought ? ' is-bought' : ''}">
           <div class="wl-card-media">
-            ${it.imageUrl ? `<img src="${esc(it.imageUrl)}" alt="${esc(it.name)}" loading="lazy">` : `<div class="wl-card-placeholder">${icon('bag', 'tone-muted')}</div>`}
+            ${it.imageUrl ? `<img src="${esc(it.imageUrl)}" alt="${esc(it.name)}" width="320" height="180" loading="lazy">` : `<div class="wl-card-placeholder">${icon('bag', 'tone-muted')}</div>`}
             ${it.priority === 'urgent' && !isBought ? `<span class="wl-urgent-badge">${icon('alert')}<span>${esc(t('shop.priority.urgent'))}</span></span>` : ''}
             ${it.priority === 'high' && !isBought ? `<span class="wl-prio-badge">${icon('star')}<span>${esc(t('shop.priority.high'))}</span></span>` : ''}
             ${isBought ? `<span class="wl-bought-badge">${icon('check')}<span>${esc(t('shop.bought'))}</span></span>` : ''}
@@ -1394,7 +1469,7 @@
     const groupBannerHtml = activeGroup.name ? `<section class="group-banner" aria-label="${esc(activeGroup.name)}">
       <div class="group-banner-main">
         ${activeGroup.imageUrl
-          ? `<img class="group-banner-img" src="${esc(activeGroup.imageUrl)}" alt="${esc(activeGroup.name)}">`
+          ? `<img class="group-banner-img" src="${esc(activeGroup.imageUrl)}" alt="${esc(activeGroup.name)}" width="72" height="72">`
           : `<div class="group-banner-img is-fallback">${icon('gift', 'tone-blue')}</div>`}
         <div class="group-banner-info">
           <div class="group-banner-title-row">
@@ -1450,6 +1525,7 @@
     host.querySelectorAll('[data-subtab]').forEach(btn => {
       btn.addEventListener('click', () => {
         rewardsSubTab = btn.dataset.subtab;
+        syncUrlState(true);
         renderRewardsPage();
       });
     });
@@ -1532,6 +1608,12 @@
       dropzone.addEventListener('click', e => {
         if (e.target.closest('#wlRemoveImg')) return;
         fileInput.click();
+      });
+      dropzone.addEventListener('keydown', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('#wlRemoveImg')) {
+          e.preventDefault();
+          fileInput.click();
+        }
       });
       fileInput.addEventListener('change', () => {
         if (fileInput.files?.[0]) handleImageFile(fileInput.files[0]);
@@ -2120,8 +2202,12 @@
   async function loadAllGroupsSummary() {
     try {
       allGroupsSummary = await api('/api/reward-plan/summary');
+      groupsSummaryError = '';
       if (activeRoute === 'home') renderHome();
-    } catch {}
+    } catch (err) {
+      groupsSummaryError = err.message || 'Error';
+      if (activeRoute === 'home') renderHome();
+    }
   }
 
   async function loadPlanner() {
@@ -2149,6 +2235,7 @@
     dashboardLoading = true;
     try {
       dashboard = await api('/api/dashboard');
+      dashboardError = '';
       lastUpdatedAt = new Date();
       setConnection(true);
       const pending = dashboard.pendingClusters?.length || 0;
@@ -2160,7 +2247,9 @@
       if (activeRoute !== 'settings') renderCurrentView();
     } catch (err) {
       if (err.message === t('settings.error.session')) return;
+      dashboardError = err.message || 'Error';
       setConnection(false, err.message);
+      if (!dashboard && activeRoute === 'home') renderHome();
     } finally {
       dashboardLoading = false;
     }
