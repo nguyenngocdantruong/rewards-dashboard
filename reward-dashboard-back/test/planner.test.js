@@ -632,3 +632,156 @@ test('18. Nhiều nhóm quà độc lập: khóa chọn trùng ví, tách riêng
   db.close();
   fs.rmSync(tmpDir, {recursive: true, force: true});
 });
+
+test('19. Multi-tenant users-store và cách ly dữ liệu theo owner_user_id', () => {
+  const {DatabaseSync} = require('node:sqlite');
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const createUsersStore = require('../lib/users-store');
+  const createStore = require('../lib/planner-store');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-test-'));
+  const db = new DatabaseSync(':memory:');
+  const users = createUsersStore(db, {adminUsername: 'admin', adminPassword: 'secret123', legacyIngestToken: 'legacy-tok'});
+
+  // Admin seeded & authenticates + legacy token resolves to admin
+  const admin = users.authenticate('admin', 'secret123');
+  assert.equal(admin.id, 'admin');
+  assert.equal(admin.role, 'admin');
+  assert.equal(users.findByIngestToken('legacy-tok').id, 'admin');
+  assert.equal(users.authenticate('admin', 'wrong'), null);
+
+  // Create second user with own ingest token
+  const bob = users.createUser({username: 'bob', password: 'bobpassword', role: 'user'});
+  assert.equal(bob.role, 'user');
+  assert.equal(users.findByIngestToken(bob.ingestToken).id, bob.id);
+  assert.equal(users.authenticate('bob', 'bobpassword').id, bob.id);
+
+  // Regenerate bob's token invalidates old token
+  const oldBobTok = bob.ingestToken;
+  const bobRegen = users.regenerateIngestToken(bob.id);
+  assert.notEqual(bobRegen.ingestToken, oldBobTok);
+  assert.equal(users.findByIngestToken(oldBobTok), null);
+  assert.equal(users.findByIngestToken(bobRegen.ingestToken).id, bob.id);
+
+  // Change password works
+  users.changePassword(bob.id, {currentPassword: 'bobpassword', newPassword: 'newpassword1'});
+  assert.equal(users.authenticate('bob', 'bobpassword'), null);
+  assert.equal(users.authenticate('bob', 'newpassword1').id, bob.id);
+
+  // Planner store isolation between admin and bob
+  const clustersByUser = {
+    admin: [{id: 'c_admin', name: 'my-pc', receivedAt: '2026-12-01T00:00:00Z', payload: JSON.stringify({accounts: [{email: 'a@test', lastPoints: 4000}]})}],
+    [bob.id]: [{id: 'c_bob', name: 'my-pc', receivedAt: '2026-12-01T00:00:00Z', payload: JSON.stringify({accounts: [{email: 'b@test', lastPoints: 3500}]})}],
+  };
+  const store = createStore(db, uid => clustersByUser[uid] || [], {uploadsDir: tmpDir});
+  const adminStore = store.forUser('admin');
+  const bobStore = store.forUser(bob.id);
+
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const adminItem = adminStore.createWishlistItem({name: 'Admin Item', priceMin: 50000, imageData: tinyPng});
+  const bobItem = bobStore.createWishlistItem({name: 'Bob Item', priceMin: 80000, imageData: tinyPng});
+
+  // Complete isolation of wallets, wishlist, groups, and uploaded images
+  assert.equal(adminStore.view().wallets[0].name, 'a@test');
+  assert.equal(bobStore.view().wallets[0].name, 'b@test');
+  assert.equal(adminStore.listWishlist().length, 1);
+  assert.equal(adminStore.listWishlist()[0].name, 'Admin Item');
+  assert.equal(bobStore.listWishlist().length, 1);
+  assert.equal(bobStore.listWishlist()[0].name, 'Bob Item');
+  assert.equal(adminStore.ownsImageFile(adminItem.item.imageFile), true);
+  assert.equal(adminStore.ownsImageFile(bobItem.item.imageFile), false);
+  assert.equal(bobStore.ownsImageFile(bobItem.item.imageFile), true);
+  assert.equal(bobStore.ownsImageFile(adminItem.item.imageFile), false);
+
+  // Cross-tenant delete rejected
+  assert.throws(() => bobStore.deleteWishlistItem(adminItem.item.id), /Không tìm thấy/);
+
+  // Delete bob + cleanup removes bob's data & image, leaves admin untouched
+  const bobImgPath = path.join(tmpDir, bobItem.item.imageFile);
+  assert.equal(fs.existsSync(bobImgPath), true);
+  bobStore.deleteUserData();
+  users.deleteUser(bob.id, 'admin');
+  assert.equal(fs.existsSync(bobImgPath), false);
+  assert.equal(adminStore.listWishlist().length, 1);
+  assert.throws(() => users.deleteUser('admin', 'admin'), /mặc định/);
+
+  db.close();
+  fs.rmSync(tmpDir, {recursive: true, force: true});
+});
+
+test('20. Chia sẻ cluster chọn lọc từng tài khoản cho nhiều user và cập nhật realtime', () => {
+  const {DatabaseSync} = require('node:sqlite');
+  const createUsersStore = require('../lib/users-store');
+  const createSharesStore = require('../lib/cluster-shares');
+
+  const db = new DatabaseSync(':memory:');
+  const users = createUsersStore(db, {adminUsername: 'owner', adminPassword: 'secret123', legacyIngestToken: 'tok-owner'});
+  const bob = users.createUser({username: 'bob', password: 'bobpassword'});
+  const carol = users.createUser({username: 'carol', password: 'carolpassword'});
+
+  db.exec(`CREATE TABLE clusters (
+    cluster_id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL DEFAULT 'admin',
+    name TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    payload TEXT NOT NULL,
+    source_name TEXT,
+    status TEXT NOT NULL DEFAULT 'approved',
+    account_count INTEGER NOT NULL DEFAULT 0,
+    name_managed INTEGER NOT NULL DEFAULT 0,
+    legacy_identity INTEGER NOT NULL DEFAULT 0
+  ) STRICT`);
+
+  const shares = createSharesStore(db);
+  const initialPayload = {
+    accounts: [
+      {email: 'acc1@outlook.com', lastPoints: 3000},
+      {email: 'acc2@outlook.com', lastPoints: 4000},
+      {email: 'acc3@outlook.com', lastPoints: 5000},
+    ],
+    activityDays: {
+      'acc1@outlook.com': [{day: '2026-12-01', points: {balanceEnd: 3000, gained: 150}}],
+      'acc2@outlook.com': [{day: '2026-12-01', points: {balanceEnd: 4000, gained: 200}}],
+      'acc3@outlook.com': [{day: '2026-12-01', points: {balanceEnd: 5000, gained: 250}}],
+    },
+  };
+  db.prepare(`INSERT INTO clusters (cluster_id, owner_user_id, name, received_at, last_seen_at, payload, source_name, status, account_count)
+    VALUES ('cl_1', 'admin', 'ubuntu-4g', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z', ?, 'ubuntu-4g', 'approved', 3)`)
+    .run(JSON.stringify(initialPayload));
+
+  // Share ONLY acc1 to bob, and ONLY acc2 + acc3 to carol
+  shares.upsertShare({clusterId: 'cl_1', ownerUserId: 'admin', targetUserId: bob.id, shareAll: false, sharedEmails: ['acc1@outlook.com']});
+  shares.upsertShare({clusterId: 'cl_1', ownerUserId: 'admin', targetUserId: carol.id, shareAll: false, sharedEmails: ['acc2@outlook.com', 'acc3@outlook.com']});
+
+  assert.equal(shares.shareCountsByOwner('admin').get('cl_1'), 2);
+
+  const bobClusters = shares.getSharedApprovedClustersForUser(bob.id);
+  assert.equal(bobClusters.length, 1);
+  assert.equal(bobClusters[0].sharedBy, 'owner');
+  assert.equal(bobClusters[0].accountCount, 1);
+  const bobPayload = JSON.parse(bobClusters[0].payload);
+  assert.deepEqual(bobPayload.accounts.map(a => a.email), ['acc1@outlook.com']);
+  assert.deepEqual(Object.keys(bobPayload.activityDays), ['acc1@outlook.com']);
+
+  const carolClusters = shares.getSharedApprovedClustersForUser(carol.id);
+  const carolPayload = JSON.parse(carolClusters[0].payload);
+  assert.deepEqual(carolPayload.accounts.map(a => a.email), ['acc2@outlook.com', 'acc3@outlook.com']);
+
+  // Realtime update: cluster syncs new points -> bob & carol immediately see updated points
+  initialPayload.accounts[0].lastPoints = 3250;
+  initialPayload.accounts[1].lastPoints = 4300;
+  db.prepare("UPDATE clusters SET payload = ?, received_at = '2026-12-01T11:00:00Z' WHERE cluster_id = 'cl_1'")
+    .run(JSON.stringify(initialPayload));
+  assert.equal(JSON.parse(shares.getSharedApprovedClustersForUser(bob.id)[0].payload).accounts[0].lastPoints, 3250);
+  assert.equal(JSON.parse(shares.getSharedApprovedClustersForUser(carol.id)[0].payload).accounts[0].lastPoints, 4300);
+
+  // Revoke bob's share -> bob loses access, carol keeps hers
+  shares.revokeShare('cl_1', 'admin', bob.id);
+  assert.equal(shares.getSharedApprovedClustersForUser(bob.id).length, 0);
+  assert.equal(shares.getSharedApprovedClustersForUser(carol.id).length, 1);
+
+  db.close();
+});

@@ -60,6 +60,8 @@
   let dashboard = null;
   let dashboardError = '';
   let sessionInfo = null;
+  let usersList = [];
+  let revealIngestToken = false;
   let lastUpdatedAt = null;
   let dashboardLoading = false;
   let refreshTimer = null;
@@ -75,6 +77,14 @@
   let editorOpen = false;
   let editorCluster = null;
   let editorCreatedId = '';
+
+  // Cluster share editor state
+  let shareClusterId = '';
+  let shareableUsers = [];
+  let clusterSharesList = [];
+  let shareTargetUserId = '';
+  let shareAllAccounts = false;
+  let shareSelectedEmails = new Set();
 
   // Rewards Calendar state (month/year & selected day key YYYY-MM-DD)
   const initNow = new Date();
@@ -1733,6 +1743,42 @@
     });
   }
 
+  async function openClusterShareEditor(clusterId) {
+    shareClusterId = clusterId;
+    shareTargetUserId = '';
+    shareAllAccounts = false;
+    shareSelectedEmails = new Set();
+    clusterSharesList = [];
+    renderClustersPage();
+    try {
+      const [uRes, sRes] = await Promise.all([
+        api('/api/shareable-users'),
+        api(`/api/clusters/${encodeURIComponent(clusterId)}/shares`),
+      ]);
+      shareableUsers = uRes.users || [];
+      clusterSharesList = sRes.shares || [];
+      if (shareableUsers.length) {
+        shareTargetUserId = shareableUsers[0].id;
+        syncShareDraftForTarget(shareTargetUserId);
+      }
+      renderClustersPage();
+    } catch (err) {
+      showNotice(err.message, 'error');
+    }
+  }
+
+  function syncShareDraftForTarget(targetUid) {
+    shareTargetUserId = targetUid;
+    const existing = clusterSharesList.find(s => s.targetUserId === targetUid);
+    if (existing) {
+      shareAllAccounts = Boolean(existing.shareAll);
+      shareSelectedEmails = new Set(existing.sharedEmails || []);
+    } else {
+      shareAllAccounts = false;
+      shareSelectedEmails = new Set();
+    }
+  }
+
   // ── 3. CLUSTERS MANAGEMENT VIEW ─────────────────────────────────────────────
   function renderClustersPage() {
     const host = $('#clustersView');
@@ -1740,6 +1786,68 @@
     const pending = dashboard?.pendingClusters || [];
     const clusters = dashboard?.clusters || [];
     const isEdit = Boolean(editorCluster?.id);
+    const sharingCluster = shareClusterId ? clusters.find(c => c.id === shareClusterId && !c.shared) : null;
+    const sharingAccs = sharingCluster && Array.isArray(sharingCluster.payload?.accounts) ? sharingCluster.payload.accounts : [];
+
+    const shareEditorHtml = sharingCluster ? `<section id="clusterShareEditor" class="editor" aria-labelledby="shareEditorTitle">
+        <div class="editor-head">
+          <div>
+            <h2 id="shareEditorTitle">${icon('share', 'tone-blue')} <span>${esc(t('clusters.share.title', {name: sharingCluster.name}))}</span></h2>
+            <p>${esc(t('clusters.share.desc'))}</p>
+          </div>
+          <button id="clCloseShare" class="editor-close" type="button" aria-label="Close">×</button>
+        </div>
+        ${shareableUsers.length ? `<form id="clShareForm" style="display:grid;gap:12px">
+          <div class="inline-account-form">
+            <label class="field" style="flex:1 1 220px;margin:0">
+              <span>${esc(t('clusters.share.user'))}</span>
+              <select id="clShareUser" class="pref-select" style="width:100%;height:36px">
+                ${shareableUsers.map(u => `<option value="${esc(u.id)}" ${u.id === shareTargetUserId ? 'selected' : ''}>${esc(u.username)}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <label class="share-acc-check" style="background:var(--surface-alt)">
+            <input id="clShareAll" type="checkbox" ${shareAllAccounts ? 'checked' : ''}>
+            <strong>${esc(t('clusters.share.allAccounts'))}</strong>
+          </label>
+          ${!shareAllAccounts ? `<div>
+            <small class="tone-muted">${esc(t('clusters.share.pickAccounts', {selected: shareSelectedEmails.size, total: sharingAccs.length}))}</small>
+            <div class="share-accounts-grid">
+              ${sharingAccs.map(a => {
+                const emailKey = String(a.email || '').trim().toLowerCase();
+                const checked = shareSelectedEmails.has(emailKey);
+                return `<label class="share-acc-check">
+                  <input type="checkbox" name="shareEmail" value="${esc(emailKey)}" ${checked ? 'checked' : ''}>
+                  <span title="${esc(maskEmail(a.email))}">${esc(maskEmail(a.email))}</span>
+                  <small>${fmtNumber(a.lastPoints, 0)}</small>
+                </label>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
+          <div class="editor-actions" style="margin-top:4px">
+            <button id="clShareSubmit" class="button button-primary" type="submit">${icon('check')}<span>${esc(t('clusters.share.save'))}</span></button>
+            <button id="clShareCancel" class="button" type="button">${esc(t('clusters.editor.cancel'))}</button>
+          </div>
+        </form>` : `<p class="plan-muted">${esc(t('clusters.share.noUsers'))}</p>`}
+
+        ${clusterSharesList.length ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+          <strong style="display:block;margin-bottom:8px;font-size:13px">${esc(t('clusters.share.listTitle', {count: clusterSharesList.length}))}</strong>
+          <div class="prefs-list">
+            ${clusterSharesList.map(s => `<div class="pref-row">
+              <div class="pref-info">${icon('users', 'tone-green')}<div>
+                <strong>${esc(s.targetUsername)}</strong>
+                <small>${s.shareAll
+                  ? esc(t('clusters.share.allBadge'))
+                  : esc(s.sharedEmails.map(e => maskEmail(e)).join(', '))}</small>
+              </div></div>
+              <div class="pref-control">
+                <button class="button button-small" type="button" data-edit-share="${esc(s.targetUserId)}">${icon('edit')}<span>${esc(t('clusters.share.edit'))}</span></button>
+                <button class="button button-small button-danger" type="button" data-revoke-share="${esc(s.targetUserId)}" data-revoke-name="${esc(s.targetUsername)}">${icon('trash')}<span>${esc(t('clusters.share.revoke'))}</span></button>
+              </div>
+            </div>`).join('')}
+          </div>
+        </div>` : ''}
+      </section>` : '';
 
     host.innerHTML = `<div class="page-head">
         <div>
@@ -1789,6 +1897,7 @@
         </form>
         ${editorCreatedId ? `<div class="editor-result"><span>${esc(t('clusters.editor.created'))}</span><code>${esc(maskId(editorCreatedId))}</code><button class="button button-small" type="button" data-copy-id="${esc(editorCreatedId)}">${icon('copy')}<span>${esc(t('clusters.action.copyId'))}</span></button></div>` : ''}
       </section>
+      ${shareEditorHtml}
 
       ${pending.length ? `<section class="section" style="margin-top:0">
         <div class="section-head">
@@ -1829,16 +1938,19 @@
             const gains = accs.reduce((s, a) => s + (Number(a.lastGained) || 0), 0);
             const seen = c.lastSeenMinutes == null ? t('accounts.awaitingSnap') : t('accounts.seenAgo', {mins: fmtNumber(c.lastSeenMinutes, 0)});
             return `<tr>
-              <td><strong>${esc(c.name)}</strong><small>ID · ${esc(maskId(c.id))}</small></td>
+              <td><strong>${esc(c.name)}${c.shared ? ` <span class="reward-badge is-basic">${esc(t('clusters.sharedBy', {user: c.sharedBy || ''}))}</span>` : ''}</strong><small>ID · ${esc(maskId(c.id))}</small></td>
               <td><span class="online-badge ${c.online ? 'online' : ''}">${esc(c.online ? t('clusters.badge.online') : t('clusters.badge.offline'))}</span></td>
               <td class="mono">${fmtNumber(accs.length, 0)}</td>
               <td class="mono tone-green">${fmtNumber(pts, 0)}</td>
               <td class="mono">+${fmtNumber(gains, 0)}</td>
               <td class="mono">${esc(seen)}<small>${esc(t('accounts.botVersion', {version: c.payload?.status?.version || t('accounts.versionUnknown')}))}</small></td>
               <td><div class="row-actions">
-                <button class="button button-small" type="button" data-copy-id="${esc(c.id)}">${icon('copy')}<span>${esc(t('clusters.action.copyId'))}</span></button>
-                <button class="button button-small" type="button" data-rename="${esc(c.id)}" data-name="${esc(c.name)}">${icon('edit')}<span>${esc(t('clusters.action.rename'))}</span></button>
-                <button class="button button-small button-danger" type="button" data-del-cluster="${esc(c.id)}" data-name="${esc(c.name)}">${icon('trash')}<span>${esc(t('clusters.action.delete'))}</span></button>
+                ${c.shared
+                  ? `<span class="tone-muted" style="font-size:12px">${esc(t('clusters.readOnly'))}</span>`
+                  : `<button class="button button-small" type="button" data-share-cluster="${esc(c.id)}">${icon('share')}<span>${esc(t('clusters.action.share'))}${c.shareCount ? ` (${c.shareCount})` : ''}</span></button>
+                     <button class="button button-small" type="button" data-copy-id="${esc(c.id)}">${icon('copy')}<span>${esc(t('clusters.action.copyId'))}</span></button>
+                     <button class="button button-small" type="button" data-rename="${esc(c.id)}" data-name="${esc(c.name)}">${icon('edit')}<span>${esc(t('clusters.action.rename'))}</span></button>
+                     <button class="button button-small button-danger" type="button" data-del-cluster="${esc(c.id)}" data-name="${esc(c.name)}">${icon('trash')}<span>${esc(t('clusters.action.delete'))}</span></button>`}
               </div></td>
             </tr>`;
           }).join('')}</tbody>
@@ -1896,6 +2008,68 @@
         editorOpen = true; editorCluster = {id: btn.dataset.rename, name: btn.dataset.name}; editorCreatedId = '';
         renderClustersPage();
         $('#clName', host)?.focus();
+      });
+    });
+    host.querySelectorAll('[data-share-cluster]').forEach(btn => {
+      btn.addEventListener('click', () => openClusterShareEditor(btn.dataset.shareCluster));
+    });
+    $('#clCloseShare', host)?.addEventListener('click', () => { shareClusterId = ''; renderClustersPage(); });
+    $('#clShareCancel', host)?.addEventListener('click', () => { shareClusterId = ''; renderClustersPage(); });
+    $('#clShareUser', host)?.addEventListener('change', e => {
+      syncShareDraftForTarget(e.target.value);
+      renderClustersPage();
+    });
+    $('#clShareAll', host)?.addEventListener('change', e => {
+      shareAllAccounts = e.target.checked;
+      renderClustersPage();
+    });
+    host.querySelectorAll('input[name="shareEmail"]').forEach(inp => {
+      inp.addEventListener('change', () => {
+        if (inp.checked) shareSelectedEmails.add(inp.value);
+        else shareSelectedEmails.delete(inp.value);
+        renderClustersPage();
+      });
+    });
+    $('#clShareForm', host)?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = $('#clShareSubmit', host);
+      btn.disabled = true;
+      try {
+        const targetUid = $('#clShareUser', host).value;
+        const targetObj = shareableUsers.find(u => u.id === targetUid);
+        const res = await api(`/api/clusters/${encodeURIComponent(shareClusterId)}/shares`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            targetUserId: targetUid,
+            shareAll: shareAllAccounts,
+            sharedEmails: [...shareSelectedEmails],
+          }),
+        });
+        clusterSharesList = res.shares || [];
+        showNotice(t('clusters.share.saved', {user: targetObj?.username || targetUid}));
+        await loadDashboard();
+        renderClustersPage();
+      } catch (err) { showNotice(err.message, 'error'); }
+      finally { btn.disabled = false; }
+    });
+    host.querySelectorAll('[data-edit-share]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        syncShareDraftForTarget(btn.dataset.editShare);
+        renderClustersPage();
+      });
+    });
+    host.querySelectorAll('[data-revoke-share]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!window.confirm(t('clusters.share.confirmRevoke', {user: btn.dataset.revokeName}))) return;
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/clusters/${encodeURIComponent(shareClusterId)}/shares/${encodeURIComponent(btn.dataset.revokeShare)}`, {method: 'DELETE'});
+          clusterSharesList = res.shares || [];
+          syncShareDraftForTarget(shareTargetUserId);
+          showNotice(t('clusters.share.revoked', {user: btn.dataset.revokeName}));
+          await loadDashboard();
+          renderClustersPage();
+        } catch (err) { showNotice(err.message, 'error'); btn.disabled = false; }
       });
     });
     host.querySelectorAll('[data-del-pending]').forEach(btn => {
@@ -2059,13 +2233,69 @@
             </div>
           </div>
           <div class="pref-row">
-            <div class="pref-info">${icon('shield', 'tone-green')}<div><strong>${esc(t('settings.system.session'))}</strong><small>${esc(sessionInfo?.username ? t('settings.system.sessionUser', {user: sessionInfo.username}) : t('settings.system.sessionDesc'))}</small></div></div>
+            <div class="pref-info">${icon('shield', 'tone-green')}<div><strong>${esc(t('settings.system.session'))}</strong><small>${esc(sessionInfo?.username ? t('settings.system.sessionUser', {user: `${sessionInfo.username} (${sessionInfo.role === 'admin' ? t('settings.users.roleAdmin') : t('settings.users.roleUser')})`}) : t('settings.system.sessionDesc'))}</small></div></div>
             <div class="pref-control">
               <button id="prefLogout" class="button button-small button-danger" type="button">${icon('logout')}<span>${esc(t('topbar.signOut'))}</span></button>
             </div>
           </div>
         </div>
-      </section>`;
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title">${icon('shield', 'tone-blue section-icon')}<span>${esc(t('settings.account.title'))}</span></h2>
+        </div>
+        <div class="prefs-list">
+          <div class="pref-row">
+            <div class="pref-info">${icon('clusters', 'tone-blue')}<div>
+              <strong>${esc(t('settings.account.ingestKey'))}</strong>
+              <small>${esc(t('settings.account.ingestDesc'))}</small>
+              ${sessionInfo?.ingestToken ? `<code class="token-chip">${esc(revealIngestToken ? sessionInfo.ingestToken : `${sessionInfo.ingestToken.slice(0, 6)}••••••••••••••••••••${sessionInfo.ingestToken.slice(-4)}`)}</code>` : ''}
+            </div></div>
+            <div class="pref-control">
+              <button id="toggleIngestToken" class="button button-small" type="button">${esc(revealIngestToken ? t('settings.account.hide') : t('settings.account.show'))}</button>
+              <button id="copyIngestToken" class="button button-small" type="button">${esc(t('settings.account.copy'))}</button>
+              <button id="regenIngestToken" class="button button-small button-danger" type="button">${esc(t('settings.account.regen'))}</button>
+            </div>
+          </div>
+          <div class="pref-row pref-row-stack">
+            <div class="pref-info">${icon('shield', 'tone-muted')}<div><strong>${esc(t('settings.account.changePass'))}</strong></div></div>
+            <form id="changePassForm" class="inline-account-form">
+              <input id="curPassInput" type="password" autocomplete="current-password" required placeholder="${esc(t('settings.account.currentPass'))}" aria-label="${esc(t('settings.account.currentPass'))}">
+              <input id="newPassInput" type="password" autocomplete="new-password" minlength="6" maxlength="128" required placeholder="${esc(t('settings.account.newPass'))}" aria-label="${esc(t('settings.account.newPass'))}">
+              <button id="savePassBtn" class="button button-small button-primary" type="submit">${icon('check')}<span>${esc(t('settings.account.savePass'))}</span></button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      ${sessionInfo?.role === 'admin' ? `<section class="section">
+        <div class="section-head">
+          <h2 class="section-title">${icon('users', 'tone-green section-icon')}<span>${esc(t('settings.users.title'))}</span></h2>
+        </div>
+        <p class="plan-muted" style="margin:-6px 0 14px">${esc(t('settings.users.desc'))}</p>
+        <form id="createUserForm" class="inline-account-form" style="margin-bottom:14px">
+          <input id="newUserName" type="text" pattern="[A-Za-z0-9._-]{3,40}" maxlength="40" required placeholder="${esc(t('settings.users.username'))}" aria-label="${esc(t('settings.users.username'))}">
+          <input id="newUserPass" type="password" minlength="6" maxlength="128" required placeholder="${esc(t('settings.users.password'))}" aria-label="${esc(t('settings.users.password'))}">
+          <select id="newUserRole" class="pref-select" aria-label="${esc(t('settings.users.role'))}">
+            <option value="user">${esc(t('settings.users.roleUser'))}</option>
+            <option value="admin">${esc(t('settings.users.roleAdmin'))}</option>
+          </select>
+          <button id="createUserBtn" class="button button-small button-primary" type="submit">${icon('plus')}<span>${esc(t('settings.users.createBtn'))}</span></button>
+        </form>
+        <div class="prefs-list">
+          ${usersList.map(u => `<div class="pref-row">
+            <div class="pref-info">${icon('users', u.role === 'admin' ? 'tone-blue' : 'tone-muted')}<div>
+              <strong>${esc(u.username)} <span class="reward-badge ${u.role === 'admin' ? 'is-premium' : 'is-basic'}">${esc(u.role === 'admin' ? t('settings.users.roleAdmin') : t('settings.users.roleUser'))}</span></strong>
+              <small>${esc(t('settings.users.clusters', {count: fmtNumber(u.clusterCount || 0, 0)}))} · ${esc(fmtDate(u.createdAt))}</small>
+            </div></div>
+            <div class="pref-control">
+              <button class="button button-small" type="button" data-reset-user="${esc(u.id)}" data-reset-name="${esc(u.username)}">${esc(t('settings.users.resetPass'))}</button>
+              ${u.id !== 'admin' && u.id !== sessionInfo.userId ? `<button class="button button-small button-danger" type="button" data-del-user="${esc(u.id)}" data-del-name="${esc(u.username)}">${icon('trash')}<span>${esc(t('settings.users.delete'))}</span></button>` : ''}
+            </div>
+          </div>`).join('')}
+        </div>
+      </section>` : ''}`;
 
     if (cfg) {
       syncGroupChecks(host);
@@ -2130,6 +2360,86 @@
       savePrefs();
     });
     $('#prefLogout', host).addEventListener('click', doLogout);
+
+    $('#toggleIngestToken', host)?.addEventListener('click', () => {
+      revealIngestToken = !revealIngestToken;
+      renderSettings();
+    });
+    $('#copyIngestToken', host)?.addEventListener('click', async () => {
+      if (!sessionInfo?.ingestToken) return;
+      try {
+        await navigator.clipboard.writeText(sessionInfo.ingestToken);
+        showNotice(t('settings.account.copied'));
+      } catch {
+        revealIngestToken = true;
+        renderSettings();
+      }
+    });
+    $('#regenIngestToken', host)?.addEventListener('click', async () => {
+      if (!window.confirm(t('settings.account.confirmRegen'))) return;
+      try {
+        const res = await api('/api/account/ingest-token/regenerate', {method: 'POST', body: '{}'});
+        if (sessionInfo) sessionInfo.ingestToken = res.ingestToken;
+        revealIngestToken = true;
+        showNotice(t('settings.account.regenerated'));
+        renderSettings();
+      } catch (err) { showNotice(err.message, 'error'); }
+    });
+    $('#changePassForm', host)?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = $('#savePassBtn', host);
+      btn.disabled = true;
+      try {
+        await api('/api/account/password', {
+          method: 'POST',
+          body: JSON.stringify({
+            currentPassword: $('#curPassInput', host).value,
+            newPassword: $('#newPassInput', host).value,
+          }),
+        });
+        $('#curPassInput', host).value = '';
+        $('#newPassInput', host).value = '';
+        showNotice(t('settings.account.passSaved'));
+      } catch (err) { showNotice(err.message, 'error'); }
+      finally { btn.disabled = false; }
+    });
+    $('#createUserForm', host)?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = $('#createUserBtn', host);
+      btn.disabled = true;
+      try {
+        const username = $('#newUserName', host).value.trim();
+        const password = $('#newUserPass', host).value;
+        const role = $('#newUserRole', host).value;
+        await api('/api/users', {method: 'POST', body: JSON.stringify({username, password, role})});
+        showNotice(t('settings.users.created', {user: username}));
+        await loadUsers();
+      } catch (err) { showNotice(err.message, 'error'); }
+      finally { btn.disabled = false; }
+    });
+    host.querySelectorAll('[data-reset-user]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const newPassword = window.prompt(t('settings.users.resetPrompt', {user: btn.dataset.resetName}));
+        if (!newPassword) return;
+        try {
+          await api(`/api/users/${encodeURIComponent(btn.dataset.resetUser)}/password`, {
+            method: 'PATCH',
+            body: JSON.stringify({newPassword}),
+          });
+          showNotice(t('settings.users.resetDone', {user: btn.dataset.resetName}));
+        } catch (err) { showNotice(err.message, 'error'); }
+      });
+    });
+    host.querySelectorAll('[data-del-user]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!window.confirm(t('settings.users.confirmDelete', {user: btn.dataset.delName}))) return;
+        try {
+          await api(`/api/users/${encodeURIComponent(btn.dataset.delUser)}`, {method: 'DELETE'});
+          showNotice(t('settings.users.deleted', {user: btn.dataset.delName}));
+          await loadUsers();
+        } catch (err) { showNotice(err.message, 'error'); }
+      });
+    });
   }
 
   function syncGroupChecks(root) {
@@ -2255,8 +2565,21 @@
     }
   }
 
+  async function loadUsers() {
+    if (sessionInfo?.role !== 'admin') return;
+    try {
+      const res = await api('/api/users');
+      usersList = res.users || [];
+      if (activeRoute === 'settings') renderSettings();
+    } catch {}
+  }
+
   async function loadSession() {
-    try { sessionInfo = await api('/api/session'); } catch {}
+    try {
+      sessionInfo = await api('/api/session');
+      if (sessionInfo?.role === 'admin') loadUsers();
+      if (activeRoute === 'settings') renderSettings();
+    } catch {}
   }
 
   async function doLogout() {

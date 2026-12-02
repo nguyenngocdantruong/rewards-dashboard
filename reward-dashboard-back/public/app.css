@@ -1054,13 +1054,29 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
 .pref-info small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
 .pref-control { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
 .pref-select {
-  min-height: 32px;
-  padding: 0 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 34px;
+  padding: 0 32px 0 11px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--canvas);
+  background-color: var(--canvas);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239aa6b2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.pref-select:hover {
+  border-color: var(--border-strong);
+  background-color: var(--surface-alt);
+}
+.pref-select option {
+  background: var(--surface);
+  color: var(--text);
 }
 
 .notice {
@@ -1977,6 +1993,64 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
 }
 .table-wrap {
   -webkit-overflow-scrolling: touch;
+}
+
+.pref-row-stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.token-chip {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--blue);
+  font-size: 12px;
+  word-break: break-all;
+}
+.inline-account-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.inline-account-form input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  color: var(--text);
+}
+.share-accounts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.share-acc-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  font-size: 12px;
+  cursor: pointer;
+}
+.share-acc-check span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.share-acc-check small {
+  color: var(--green);
+  font-family: var(--mono);
+  flex-shrink: 0;
 }
 
 @media (max-width: 1040px) {

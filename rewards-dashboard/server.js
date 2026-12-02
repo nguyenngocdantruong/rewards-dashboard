@@ -164,6 +164,48 @@ async function sendClusterHeartbeat(config = readExportConfig()) {
 setInterval(() => sendClusterHeartbeat(), 15 * 60_000).unref();
 setTimeout(() => sendClusterHeartbeat(), 2000).unref();
 
+const RUN_SYNC_INTERVAL_MS = Math.max(60_000, Number(process.env.CLUSTER_RUN_SYNC_MS || 5 * 60_000));
+let runSyncTimer = null;
+let runSyncInFlight = false;
+
+function isBotRunning(bot = backend.bot) {
+  return Boolean(bot && bot.state && bot.state !== "idle" && bot.state !== "unknown");
+}
+
+async function syncRunningSnapshot(trigger = "interval") {
+  if (runSyncInFlight || !isBotRunning()) return;
+  runSyncInFlight = true;
+  try {
+    try { await activity.sync(client, backend.bot); }
+    catch (error) { log("warn", `Could not sync activity during running snapshot: ${error.message}`); }
+    const result = await sendClusterSnapshot();
+    if (result && !result.error) {
+      log("info", `Running progress snapshot (${trigger}) sent to the central dashboard.`);
+    }
+  } finally {
+    runSyncInFlight = false;
+  }
+}
+
+function startRunSyncTimer(sendImmediate = false) {
+  if (sendImmediate) void syncRunningSnapshot("start");
+  if (runSyncTimer) return;
+  runSyncTimer = setInterval(() => {
+    if (!isBotRunning()) {
+      stopRunSyncTimer();
+      return;
+    }
+    void syncRunningSnapshot("5m");
+  }, RUN_SYNC_INTERVAL_MS);
+  runSyncTimer.unref();
+}
+
+function stopRunSyncTimer() {
+  if (!runSyncTimer) return;
+  clearInterval(runSyncTimer);
+  runSyncTimer = null;
+}
+
 const scheduler = new Scheduler({
   client,
   store,
@@ -294,8 +336,15 @@ hub.on("entry", (entry) => {
 });
 
 hub.on("status", (status) => {
-  const wasRunning = Boolean(backend.bot && backend.bot.state !== "idle");
+  const wasRunning = isBotRunning(backend.bot);
   backend.bot = status;
+  const nowRunning = isBotRunning(status);
+
+  if (nowRunning) {
+    startRunSyncTimer(!wasRunning);
+  } else {
+    stopRunSyncTimer();
+  }
 
   if (status.reason === "exit" && wasRunning && status.lastExit) {
     try {
