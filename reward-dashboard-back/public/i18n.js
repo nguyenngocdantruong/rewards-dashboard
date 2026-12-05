@@ -95,10 +95,11 @@
 
       // Redemption marking & history (CRUD + reconciliation)
       'rdm.markBtn': 'Đánh dấu đã đổi',
+      'rdm.markBasicInstead': 'Đã đổi quà thường thay thế',
       'rdm.addBtn': 'Ghi nhận đã đổi',
       'rdm.editor.createTitle': 'Đánh dấu đã đổi quà',
       'rdm.editor.editTitle': 'Sửa bản ghi đổi quà',
-      'rdm.editor.desc': 'Ghi nhận đã đổi quà để lưu lịch sử và tự động lùi lịch đổi kế tiếp sang sau thời hạn quà. Số dư tính toán luôn lấy theo điểm thực tế mới nhất từ cluster.',
+      'rdm.editor.desc': 'Chọn quà và tài khoản đã đổi. Lịch tiếp theo tính từ lúc quà hết hạn và tạm trừ số điểm thực chi cho đến khi có số dư mới của tài khoản.',
       'rdm.field.wallet': 'Tài khoản thực tế đã đổi',
       'rdm.field.reward': 'Loại quà',
       'rdm.field.points': 'Số điểm thực trừ',
@@ -542,10 +543,11 @@
 
       // Redemption marking & history (CRUD + reconciliation)
       'rdm.markBtn': 'Mark redeemed',
+      'rdm.markBasicInstead': 'Record basic reward instead',
       'rdm.addBtn': 'Record redemption',
       'rdm.editor.createTitle': 'Mark reward as redeemed',
       'rdm.editor.editTitle': 'Edit redemption record',
-      'rdm.editor.desc': 'Records your redemption in history and automatically pushes the next redemption deadline forward by the reward duration. Calculations always use actual live cluster balances.',
+      'rdm.editor.desc': 'Select the reward and account used. The next redemption is scheduled after this reward expires. The plan deducts the points spent until the account has a newer balance.',
       'rdm.field.wallet': 'Actual account redeemed',
       'rdm.field.reward': 'Reward tier',
       'rdm.field.points': 'Actual points deducted',

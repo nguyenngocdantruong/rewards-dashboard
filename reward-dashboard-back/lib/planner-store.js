@@ -186,6 +186,7 @@ module.exports = function createPlannerStore(db, getClusters, options = {}) {
       updated_at=excluded.updated_at`);
 
   const listRedemptionsByGroupStmt = db.prepare('SELECT * FROM reward_redemptions WHERE group_id = ? AND owner_user_id = ? ORDER BY redeemed_at DESC, created_at DESC LIMIT 200');
+  const listSpendingSinceStmt = db.prepare('SELECT id, wallet_id, points_spent, redeemed_at FROM reward_redemptions WHERE owner_user_id = ? AND points_spent > 0 AND redeemed_at > ? AND redeemed_at <= ?');
   const getRedemptionStmt = db.prepare('SELECT * FROM reward_redemptions WHERE id = ? AND owner_user_id = ?');
   const insertRedemptionStmt = db.prepare(`INSERT INTO reward_redemptions
     (id, group_id, owner_user_id, wallet_id, account_name, cluster_id, cluster_name, reward_id, points_spent, redeemed_at, expires_at, note,
@@ -452,8 +453,32 @@ module.exports = function createPlannerStore(db, getClusters, options = {}) {
       }
 
       const redemptions = listRedemptionsByGroupStmt.all(active.id, uid).map(mapRedemptionRow);
+      // A cluster may resend the same account balance in a later snapshot.
+      const balancesObservedAt = new Map();
+      let oldestObservation = Infinity;
+      for (const w of rawWallets) {
+        if (w.rawBalance === null) continue;
+        const observedAt = Date.parse(w.accountLastRunAt) || Date.parse(w.updatedAt);
+        if (!Number.isFinite(observedAt)) continue;
+        balancesObservedAt.set(w.id, observedAt);
+        oldestObservation = Math.min(oldestObservation, observedAt);
+      }
+      const pendingIds = new Set();
+      if (balancesObservedAt.size) {
+        const firstObservation = new Date(oldestObservation).toISOString();
+        const walletsById = new Map(rawWallets.map(w => [w.id, w]));
+        for (const r of listSpendingSinceStmt.all(uid, firstObservation, nowIso)) {
+          if (!(Date.parse(r.redeemed_at) > balancesObservedAt.get(r.wallet_id))) continue;
+          walletsById.get(r.wallet_id).pendingSpent += r.points_spent;
+          pendingIds.add(r.id);
+        }
+        for (const w of rawWallets) {
+          if (w.pendingSpent > 0) w.balance = Math.max(0, w.rawBalance - w.pendingSpent);
+        }
+      }
       let latestExpiryMs = Date.parse(active.config.currentRewardExpiresAt || '') || 0;
       for (const r of redemptions) {
+        if (pendingIds.has(r.id)) r.status = 'pending_sync';
         const expMs = Date.parse(r.expiresAt || '');
         if (Number.isFinite(expMs) && expMs > latestExpiryMs) latestExpiryMs = expMs;
       }
@@ -467,7 +492,7 @@ module.exports = function createPlannerStore(db, getClusters, options = {}) {
           wallets: rawWallets,
           effectiveExpiresAt,
           rewardValues: active.rewardValues,
-          redemptions: redemptions.map(r => [r.id, r.pointsSpent, r.expiresAt]),
+          redemptions,
           wishlist: wishlist.map(w => [w.id, w.category, w.priceMin, w.priceMax, w.priority, w.status, w.updatedAt]),
         }))
         .digest('hex');
@@ -599,7 +624,8 @@ module.exports = function createPlannerStore(db, getClusters, options = {}) {
         wallet.rawBalance, wallet.updatedAt, 'reconciled', null, nowIso, nowIso, nowIso
       );
       invalidateCache(snapshot.groupId);
-      return {redemption: mapRedemptionRow(getRedemptionStmt.get(id, uid)), state: view(snapshot.groupId)};
+      const state = view(snapshot.groupId);
+      return {redemption: state.redemptions.find(r => r.id === id) || mapRedemptionRow(getRedemptionStmt.get(id, uid)), state};
     }
 
     function updateRedemption(id, body) {
@@ -621,7 +647,8 @@ module.exports = function createPlannerStore(db, getClusters, options = {}) {
         wallet.rawBalance, wallet.updatedAt, 'reconciled', null, nowIso, nowIso, id, uid
       );
       invalidateCache(existing.group_id);
-      return {redemption: mapRedemptionRow(getRedemptionStmt.get(id, uid)), state: view(existing.group_id)};
+      const state = view(existing.group_id);
+      return {redemption: state.redemptions.find(r => r.id === id) || mapRedemptionRow(getRedemptionStmt.get(id, uid)), state};
     }
 
     function deleteRedemption(id) {

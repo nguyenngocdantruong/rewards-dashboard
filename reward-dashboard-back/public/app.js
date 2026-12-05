@@ -4,7 +4,7 @@
   const {icon} = window.ICONS;
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
-  const localDate = value => value ? new Date(Date.parse(value) - new Date(value).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  const localDate = (value, seconds = false) => value ? new Date(Date.parse(value) - new Date(value).getTimezoneOffset() * 60000).toISOString().slice(0, seconds ? 19 : 16) : '';
   const $ = (sel, root = document) => root.querySelector(sel);
 
   // Persistent UI preferences
@@ -785,11 +785,20 @@
               <td class="mono">${fmtNumber(tx.cost)}</td>
               <td class="mono">${fmtNumber(tx.after)}</td>
               ${shopCell}
-              <td style="text-align:right"><button class="button button-small" type="button" data-mark-wallet="${esc(tx.walletId)}" data-mark-reward="${esc(tx.rewardId)}" data-mark-cost="${tx.cost}" data-mark-at="${esc(tx.at)}">${icon('check', 'tone-green')}<span>${esc(t('rdm.markBtn'))}</span></button></td>
+              <td><div class="row-actions">${renderRedemptionButtons(tx)}</div></td>
             </tr>`;
           }).join('')}</tbody>
         </table>
       </div>`;
+  }
+
+  function renderRedemptionButtons(tx) {
+    const walletAttr = `data-mark-wallet="${esc(tx.walletId)}"`;
+    const mark = `<button class="button button-small" type="button" ${walletAttr} data-mark-reward="${esc(tx.rewardId)}">${icon('check', 'tone-green')}<span>${esc(t('rdm.markBtn'))}</span></button>`;
+    const fallback = tx.rewardId === 'premium'
+      ? `<button class="button button-small" type="button" ${walletAttr} data-mark-reward="basic">${icon('gift')}<span>${esc(t('rdm.markBasicInstead'))}</span></button>`
+      : '';
+    return mark + fallback;
   }
 
   function openRedemptionEditor(draft = {}) {
@@ -808,7 +817,11 @@
     rdmEditorOpen = true;
     renderCurrentView();
     const el = $('#rdmPoints');
-    if (el) { el.focus(); el.select(); }
+    if (el) {
+      el.closest('.rdm-editor').scrollIntoView({block: 'center'});
+      el.focus({preventScroll: true});
+      el.select();
+    }
   }
 
   function renderRedemptionEditorHtml() {
@@ -816,7 +829,7 @@
     const wallets = planState?.wallets || [];
     const isEdit = Boolean(rdmDraft.id);
     const walletOpts = wallets.map(w => {
-      const bal = w.rawBalance === null ? t('settings.wallets.noBalance') : fmtNumber(w.rawBalance, 0);
+      const bal = w.balance === null ? t('settings.wallets.noBalance') : fmtNumber(w.balance, 0);
       return `<option value="${esc(w.id)}" ${w.id === rdmDraft.walletId ? 'selected' : ''}>${esc(maskEmail(w.name))} (${esc(w.clusterName)} · ${esc(bal)})</option>`;
     }).join('');
 
@@ -843,7 +856,7 @@
           <small>${esc(t('rdm.field.pointsHint'))}</small>
         </label>
         <label class="field">${esc(t('rdm.field.redeemedAt'))}
-          <input id="rdmAt" type="datetime-local" value="${localDate(rdmDraft.redeemedAt)}" required>
+          <input id="rdmAt" type="datetime-local" step="1" value="${localDate(rdmDraft.redeemedAt, true)}" required>
         </label>
         <label class="field rdm-note-field">${esc(t('rdm.field.note'))}
           <input id="rdmNote" type="text" maxlength="200" value="${esc(rdmDraft.note)}" placeholder="${esc(t('rdm.field.notePlaceholder'))}">
@@ -862,7 +875,7 @@
     $('#rdmReward', host)?.addEventListener('change', e => {
       const cfg = planState?.config;
       const pts = $('#rdmPoints', host);
-      if (cfg && pts && !rdmDraft?.id) {
+      if (cfg && pts) {
         pts.value = e.target.value === 'premium' ? cfg.premiumRewardCost : cfg.basicRewardCost;
       }
     });
@@ -871,11 +884,14 @@
       const btn = $('#rdmSubmit', host);
       btn.disabled = true;
       try {
+        const redeemedAt = $('#rdmAt', host).value;
         const payload = {
           walletId: $('#rdmWallet', host).value,
           rewardId: $('#rdmReward', host).value,
           pointsSpent: Number($('#rdmPoints', host).value),
-          redeemedAt: new Date($('#rdmAt', host).value).toISOString(),
+          redeemedAt: new Date(redeemedAt).getTime() === new Date(localDate(rdmDraft.redeemedAt, true)).getTime()
+            ? rdmDraft.redeemedAt
+            : new Date(redeemedAt).toISOString(),
           note: $('#rdmNote', host).value.trim(),
         };
         if (rdmDraft?.id) {
@@ -903,8 +919,6 @@
         openRedemptionEditor({
           walletId: btn.dataset.markWallet,
           rewardId: btn.dataset.markReward,
-          pointsSpent: Number(btn.dataset.markCost),
-          redeemedAt: new Date().toISOString(),
         });
       });
     });
@@ -1221,6 +1235,7 @@
                 </div>
                 <div class="cal-detail-nums">
                   <span>${esc(t('rdm.col.spent'))}: <b>-${fmtNumber(rdm.pointsSpent, 0)}</b></span>
+                  ${rdm.status === 'pending_sync' ? `<span class="support-badge">${esc(t('rdm.status.pending_sync'))}</span>` : ''}
                   <button class="button button-small" type="button" data-edit-rdm="${esc(rdm.id)}">${icon('edit')}<span>${esc(getLang() === 'en' ? 'Edit' : 'Sửa')}</span></button>
                   <button class="button button-small button-danger" type="button" data-del-rdm="${esc(rdm.id)}" data-account="${esc(rdm.account)}">${icon('trash')}</button>
                 </div>
@@ -1254,7 +1269,7 @@
                   ${tx.support ? `<span class="support-badge">+${fmtNumber(tx.support)}</span>` : ''}
                   <span>${esc(t('plan.col.cost'))}: <b>-${fmtNumber(tx.cost)}</b></span>
                   <span>${esc(t('plan.col.after'))}: <b class="tone-green">${fmtNumber(tx.after)}</b></span>
-                  <button class="button button-small" type="button" data-mark-wallet="${esc(tx.walletId)}" data-mark-reward="${esc(tx.rewardId)}" data-mark-cost="${tx.cost}" data-mark-at="${esc(tx.at)}">${icon('check', 'tone-green')}<span>${esc(t('rdm.markBtn'))}</span></button>
+                  ${renderRedemptionButtons(tx)}
                 </div>
                 ${bundleHtml}
               </div>`;
@@ -1285,7 +1300,7 @@
             <td class="mono">${esc(fmtDate(rdm.redeemedAt))}<small>${esc(t('rewards.calendar.expiresAt', {date: fmtDate(rdm.expiresAt)}))}</small></td>
             <td><strong>${esc(maskEmail(rdm.account))}</strong><small>${esc(rdm.clusterName)}</small></td>
             <td><span class="reward-badge ${isP ? 'is-premium' : 'is-basic'}">${icon(isP ? 'crown' : 'gift')}<span>${esc(label)}</span></span></td>
-            <td class="mono">-${fmtNumber(rdm.pointsSpent, 0)}</td>
+            <td class="mono">-${fmtNumber(rdm.pointsSpent, 0)}${rdm.status === 'pending_sync' ? `<small>${esc(t('rdm.status.pending_sync'))}</small>` : ''}</td>
             <td>${rdm.note ? esc(rdm.note) : '<span class="tone-muted">—</span>'}</td>
             <td><div class="row-actions">
               <button class="button button-small" type="button" data-edit-rdm="${esc(rdm.id)}">${icon('edit')}</button>
@@ -2590,7 +2605,7 @@
     clearInterval(refreshTimer);
     if (!prefs.autoRefresh) return;
     refreshTimer = setInterval(async () => {
-      if (document.hidden) return;
+      if (document.hidden || rdmEditorOpen) return;
       await loadDashboard();
       if (!planBusy && !planEditing && planState) {
         try {

@@ -399,15 +399,19 @@ test('14. Dự báo dài hạn đến hết năm 2030: đầy đủ giao dịch 
   assert.ok(r.transactions.every(t => t.after >= 0));
 });
 
-test('15. CRUD ghi nhận đổi quà: tự lùi mốc hết hạn + luôn tính theo số dư thực tế từ cluster', async () => {
+test('15. Đổi quà thường thay quà cao cấp: tính lại lịch và chỉ trừ điểm một lần', async () => {
   const db = new DatabaseSync(':memory:');
+  const redeemedMs = Date.now() - 60000;
+  const redeemedAt = new Date(redeemedMs).toISOString();
+  const observedAt = new Date(redeemedMs - 60000).toISOString();
+  const expiresAt = new Date(redeemedMs + 3 * 86400000).toISOString();
   const sources = [{
     id: 'host-1',
     name: 'Server 1',
-    receivedAt: '2026-12-01T00:00:00.000Z',
+    receivedAt: observedAt,
     payload: JSON.stringify({
       accounts: [
-        {email: 'nick1@test', lastPoints: 4000},
+        {email: 'nick1@test', lastPoints: 5500, lastEndAt: observedAt},
         {email: 'nick2@test', lastPoints: 3500},
       ],
     }),
@@ -416,38 +420,52 @@ test('15. CRUD ghi nhận đổi quà: tự lùi mốc hết hạn + luôn tính
   let state = store.view();
   state = store.configure({
     version: state.version,
-    config: {...p.DEFAULTS, averageDailyPoints: 500},
+    config: {...p.DEFAULTS, averageDailyPoints: 1000},
     selectedWalletIds: [state.wallets[0].id, state.wallets[1].id],
   });
 
-  // 1. Create redemption mark -> pushes effectiveExpiresAt by rewardDurationDays (3 days), keeps actual balance 4000
-  const redeemedAt = '2026-12-01T02:00:00.000Z';
+  const original = await store.analyze();
+  assert.equal(original.next.rewardId, 'premium');
   const created = store.createRedemption({
-    walletId: state.wallets[0].id,
+    walletId: original.next.walletId,
     rewardId: 'basic',
     pointsSpent: 2725,
     redeemedAt,
     note: 'Voucher -275',
   });
+  assert.equal(created.redemption.rewardId, 'basic');
   assert.equal(created.redemption.pointsSpent, 2725);
-  assert.equal(created.state.wallets[0].balance, 4000); // Actual server balance untouched
-  assert.equal(created.state.effectiveExpiresAt, '2026-12-04T02:00:00.000Z'); // Auto-pushed +3 days
+  assert.equal(created.redemption.status, 'pending_sync');
+  assert.equal(created.state.wallets[0].balance, 2775);
+  assert.equal(created.state.wallets[0].rawBalance, 5500);
+  assert.equal(created.state.wallets[1].balance, 3500);
+  assert.equal(created.state.effectiveExpiresAt, expiresAt);
+  const revised = await store.analyze();
+  assert.equal(revised.totalBalance, 6275);
+  assert.equal(revised.next.at, expiresAt);
+  assert.equal(revised.next.rewardId, 'premium');
 
   // 2. Update redemption record
   const updated = store.updateRedemption(created.redemption.id, {pointsSpent: 2800, note: 'Voucher -200'});
   assert.equal(updated.redemption.pointsSpent, 2800);
   assert.equal(updated.redemption.note, 'Voucher -200');
+  assert.equal(updated.state.wallets[0].balance, 2700);
 
-  // 3. When cluster syncs new balance (1275), planner immediately uses 1275
-  sources[0].receivedAt = '2026-12-01T06:00:00.000Z';
+  // A newer cluster snapshot can still carry the same old account balance.
+  const syncedAt = new Date(redeemedMs + 30000).toISOString();
+  sources[0].receivedAt = syncedAt;
+  assert.equal(store.view().wallets[0].balance, 2700);
+
   sources[0].payload = JSON.stringify({
     accounts: [
-      {email: 'nick1@test', lastPoints: 1275},
+      {email: 'nick1@test', lastPoints: 2825, lastEndAt: syncedAt},
       {email: 'nick2@test', lastPoints: 3650},
     ],
   });
   const afterSync = store.view();
-  assert.equal(afterSync.wallets[0].balance, 1275);
+  assert.equal(afterSync.wallets[0].balance, 2825);
+  assert.equal(afterSync.wallets[0].pendingSpent, 0);
+  assert.equal(afterSync.redemptions[0].status, 'reconciled');
   assert.equal(afterSync.wallets[1].balance, 3650);
   assert.equal(afterSync.redemptions.length, 1);
 
