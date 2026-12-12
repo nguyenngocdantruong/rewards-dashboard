@@ -182,6 +182,16 @@ function requestCookie(req, name) {
   return value ? value.slice(prefix.length) : "";
 }
 function webSession(req) {
+  const ssoUser = String(req.headers["x-authentik-username"] || "").trim();
+  if (ssoUser) {
+    const user =
+      usersStore.findById(ssoUser) ||
+      usersStore.listUsers().find((u) => String(u.username || "").toLowerCase() === ssoUser.toLowerCase()) ||
+      usersStore.findById(usersStore.ADMIN_USER_ID);
+    if (user) {
+      return { token: "sso", userId: user.id, username: user.username, role: user.role, expiresAt: Date.now() + 86400_000, sso: true };
+    }
+  }
   const token = requestCookie(req, SESSION_COOKIE);
   const session = token && sessions.get(token);
   if (!session) return null;
@@ -464,9 +474,12 @@ const server = http.createServer(async (req, res) => {
   if (pathname === "/api/logout" && req.method === "POST") {
     if (!sameOrigin(req)) return json(res, 403, { error: "Logout request origin was rejected." });
     const session = webSession(req);
-    if (session) sessions.delete(session.token);
+    if (session && !session.sso) sessions.delete(session.token);
     clearSessionCookie(res);
-    return json(res, 200, { ok: true });
+    const ssoLogoutUrl = String(req.headers["x-authentik-username"] || "").trim()
+      ? "/outpost.goauthentik.io/sign_out"
+      : null;
+    return json(res, 200, { ok: true, ssoLogoutUrl });
   }
   if ((pathname === "/api/test" || pathname === "/api/ingest") && req.method === "POST") {
     const apiUser = resolveApiUser(req);

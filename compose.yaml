@@ -32,7 +32,7 @@ services:
     depends_on:
       - microsoft-rewards-script
     ports:
-      - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-8890}:8890"
+      - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8890}:8890"
     environment:
       PORT: "8890"
       CONTROL_API_URL: http://microsoft-rewards-script:3010
