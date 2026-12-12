@@ -52,7 +52,7 @@ docker compose --env-file .env.cluster -f compose.cluster.yaml up -d --build
 Open **Cluster sync** in the cluster dashboard and enter:
 
 - **Cluster name**: a stable unique name for this server, such as `home-vps`.
-- **Backend endpoint**: `https://rewards.dev8084.io.vn` (or the central server's private URL).
+- **Backend endpoint**: `https://rewards.dantruong.cv` (or the central server's private URL).
 - **Port**: leave empty for the HTTPS tunnel/default port, or enter the private backend port when using HTTP directly.
 - **Backend API token**: the `AGGREGATOR_API_TOKEN` configured on the central server.
 
