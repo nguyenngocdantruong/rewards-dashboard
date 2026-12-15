@@ -2178,3 +2178,104 @@ td small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }
+
+/* ── Central Account TOTP & Password Controls ───────────── */
+.central-totp-chip {
+  appearance: none;
+  display: inline-flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1px solid rgba(88, 166, 255, 0.42);
+  border-radius: 6px;
+  background: var(--blue-bg);
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease, transform 80ms ease;
+}
+.central-totp-chip:hover {
+  border-color: var(--blue);
+  background: rgba(31, 111, 235, 0.24);
+}
+.central-totp-chip:active { transform: translateY(1px); }
+.central-totp-chip.is-urgent {
+  border-color: rgba(210, 153, 34, 0.55);
+  background: var(--amber-bg);
+}
+.central-totp-chip.is-copied {
+  border-color: rgba(63, 185, 80, 0.6);
+  background: var(--green-bg);
+}
+.central-totp-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  line-height: 1.2;
+}
+.central-totp-code {
+  font: 700 12px var(--mono);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.central-totp-timer {
+  font: 600 11px var(--mono);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 22px;
+  text-align: right;
+}
+.central-totp-chip.is-urgent .central-totp-timer { color: #f0c97a; }
+.central-totp-bar {
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.central-totp-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  transition: width 0.9s linear;
+}
+.central-totp-chip.is-urgent .central-totp-bar-fill { background: #d29922; }
+.central-totp-chip.is-copied .central-totp-bar-fill { background: #3fb950; }
+
+.central-pw-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.central-pw-val {
+  font-size: 12px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.central-pw-val.is-masked {
+  color: var(--muted);
+  letter-spacing: 0.1em;
+  user-select: none;
+}
+.central-pw-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.central-pw-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}

@@ -17,6 +17,7 @@ const { generateIndexModule, THEMES_DIR } = require("./lib/themeLoader");
 const { PendingLoginCodes } = require("./lib/pendingLoginCodes");
 const { mergeAccounts } = require("./lib/accounts");
 const { ActivityStore } = require("./lib/activityStore");
+const { EnvCredentialsStore } = require("./lib/envCredentials");
 const EXPORT_FILE = path.join(
   process.env.DATA_DIR || path.join(__dirname, "data"),
   "cluster-export.json",
@@ -36,6 +37,7 @@ const DISPLAY_NAME = process.env.DASHBOARD_TITLE || "Microsoft Rewards";
 const TIMEZONE = process.env.TZ || "UTC";
 const POLL_MS = Math.max(1000, Number(process.env.POLL_MS || 5000));
 const LOG_REPLAY = Number(process.env.LOG_REPLAY || 300);
+const BOT_ENV_FILE = process.env.BOT_ENV_FILE || "";
 const PUBLIC_DIR = path.join(__dirname, "public");
 
 const client = new ControlApiClient({
@@ -44,6 +46,7 @@ const client = new ControlApiClient({
 });
 const store = new Store();
 const pendingLoginCodes = new PendingLoginCodes();
+const envCredentials = new EnvCredentialsStore(BOT_ENV_FILE);
 
 const log = (level, msg) => {
   const line = `[server] ${msg}`;
@@ -102,7 +105,13 @@ async function clusterSnapshot() {
   let apiAccounts = [];
   try { apiAccounts = (await client.get("/accounts")).accounts || []; } catch {}
   const histories = store.allAccountHistories({ since: new Date(Date.now() - 365 * 86400000).toISOString() });
-  const accounts = mergeAccounts(apiAccounts, store.snapshotAccounts(), histories, store.accountActivities());
+  const accounts = mergeAccounts(apiAccounts, store.snapshotAccounts(), histories, store.accountActivities()).map((acc) => {
+    const creds = envCredentials.getSnapshotCredentials({
+      email: acc.email,
+      index: acc.index,
+    });
+    return creds ? { ...acc, ...creds } : acc;
+  });
   const activityResetHourUtc = process.env.ACTIVITY_RESET_HOUR_UTC ? Number(process.env.ACTIVITY_RESET_HOUR_UTC) : 8;
   const rewardsDayKey = new Date(Date.now() - activityResetHourUtc * 3600_000).toISOString().slice(0, 10);
   return {
@@ -643,6 +652,7 @@ function serveStatic(res, pathname) {
     res.writeHead(200, {
       "Content-Type":
         MIME[path.extname(filePath)] || "application/octet-stream",
+      "Cache-Control": "no-store",
     });
     res.end(data);
   });
@@ -790,17 +800,59 @@ async function handleApi(req, res, url) {
         : null;
     const histories =
       effectiveHistoryDays > 0 ? store.allAccountHistories({ since }) : {};
+    const mergedAccounts = mergeAccounts(
+      apiAccounts,
+      store.snapshotAccounts(),
+      histories,
+      store.accountActivities(),
+    ).map((acc) => ({
+      ...acc,
+      envTotpAvailable: envCredentials.hasTotp({
+        email: acc.email,
+        index: acc.index,
+      }),
+      envPasswordAvailable: envCredentials.hasPassword({
+        email: acc.email,
+        index: acc.index,
+      }),
+    }));
     return sendJson(res, 200, {
-      accounts: mergeAccounts(
-        apiAccounts,
-        store.snapshotAccounts(),
-        histories,
-        store.accountActivities(),
-      ),
+      accounts: mergedAccounts,
       histories,
       historyDays: effectiveHistoryDays,
+      envCredentialsAvailable: envCredentials.isAvailable(),
       apiError,
     });
+  }
+
+  if (pathname === "/api/accounts/totp" && method === "GET") {
+    return sendJson(res, 200, envCredentials.allTotpCodes());
+  }
+
+  if (pathname === "/api/accounts/password" && method === "POST") {
+    if (!envCredentials.isAvailable()) {
+      return sendJson(res, 503, {
+        error: "Bot .env file is not mounted or readable by the dashboard.",
+      });
+    }
+    let body;
+    try {
+      body = await readJsonBody(req, 16_384);
+    } catch (e) {
+      return sendJson(res, 400, { error: e.message });
+    }
+    const email = typeof body?.email === "string" ? body.email.trim() : "";
+    const index = body?.index != null ? Number(body.index) : null;
+    if (!email && !Number.isInteger(index)) {
+      return sendJson(res, 400, { error: "Account email or index is required." });
+    }
+    const found = envCredentials.getPassword({ email, index });
+    if (!found) {
+      return sendJson(res, 404, {
+        error: "No password configured in .env for this account.",
+      });
+    }
+    return sendJson(res, 200, found);
   }
 
   if (pathname === "/api/runs" && method === "GET") {

@@ -38,9 +38,11 @@ services:
       CONTROL_API_URL: http://microsoft-rewards-script:3010
       CONTROL_API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
       DASHBOARD_TITLE: ${DASHBOARD_TITLE:-Microsoft Rewards}
+      BOT_ENV_FILE: /app/bot.env
       TZ: ${TZ:-Asia/Ho_Chi_Minh}
     volumes:
       - rewards-dashboard-data:/data
+      - ./.env:/app/bot.env:ro
     networks:
       - rewards-stack
     security_opt:

@@ -25,6 +25,221 @@ let activityPayload = null; // GET /api/activity-days
 let activityError = null; // last failure fetching it, if any
 let batchRunning = false;
 
+let totpPayload = null; // GET /api/accounts/totp
+let totpClockOffsetMs = 0;
+let totpFetching = false;
+let totpTicker = null;
+const copiedTotpTimers = new Map();
+
+const revealedPasswords = new Map(); // account.key -> plaintext password
+const visiblePasswords = new Set(); // account.key currently unmasked
+const loadingPasswords = new Set(); // account.key currently fetching
+
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    const ok = document.execCommand("copy");
+    if (!ok) throw new Error("Copy failed");
+  } finally {
+    document.body.removeChild(ta);
+  }
+}
+
+function formatTotpCode(code) {
+  const str = String(code || "");
+  if (str.length === 6) return `${str.slice(0, 3)} ${str.slice(3)}`;
+  return str;
+}
+
+function getAccountTotp(account) {
+  if (!totpPayload?.available) return null;
+  const emailKey = account.email?.trim().toLowerCase();
+  if (emailKey && totpPayload.accounts?.[emailKey]) {
+    return totpPayload.accounts[emailKey];
+  }
+  if (Number.isInteger(account.index) && totpPayload.byIndex?.[account.index]) {
+    return totpPayload.byIndex[account.index];
+  }
+  return null;
+}
+
+function computeRemainingSec(entry) {
+  if (!entry) return 0;
+  const period = entry.period || 30;
+  const nowMs = Date.now() + totpClockOffsetMs;
+  if (entry.expiresAt) {
+    return Math.max(0, Math.ceil((entry.expiresAt - nowMs) / 1000));
+  }
+  const elapsed = Math.floor(nowMs / 1000) % period;
+  return period - elapsed;
+}
+
+async function fetchTotps({ updateDom = true } = {}) {
+  if (!context || totpFetching) return;
+  totpFetching = true;
+  try {
+    const data = await context.api.accountTotps();
+    totpPayload = data;
+    if (typeof data?.serverTime === "number") {
+      totpClockOffsetMs = data.serverTime - Date.now();
+    }
+    if (updateDom && mounted && rootEl) {
+      updateTotpDom();
+    }
+  } catch {
+    // Keep existing UI state; next tick or refresh will retry.
+  } finally {
+    totpFetching = false;
+  }
+}
+
+function updateTotpDom() {
+  if (!rootEl || !accountsPayload) return;
+  const accounts = accountsPayload.accounts || [];
+  const byKey = new Map(accounts.map((acc) => [acc.key, acc]));
+  let needsRefetch = false;
+
+  rootEl.querySelectorAll("[data-totp-chip]").forEach((chip) => {
+    const acc = byKey.get(chip.dataset.totpChip);
+    if (!acc) return;
+    const entry = getAccountTotp(acc);
+    if (!entry) return;
+    const remaining = computeRemainingSec(entry);
+    const period = entry.period || 30;
+    if (remaining <= 0) needsRefetch = true;
+
+    const pct = Math.max(0, Math.min(100, (remaining / period) * 100));
+    const urgent = remaining <= 5;
+    const formatted = formatTotpCode(entry.code);
+
+    chip.dataset.totpRaw = entry.code;
+    chip.classList.toggle("is-urgent", urgent);
+    const codeEl = chip.querySelector("[data-totp-code]");
+    if (codeEl && codeEl.textContent !== formatted) {
+      codeEl.textContent = formatted;
+    }
+    const remEl = chip.querySelector("[data-totp-remaining]");
+    const remText = `${remaining}s`;
+    if (remEl && remEl.textContent !== remText) {
+      remEl.textContent = remText;
+      const barEl = chip.querySelector("[data-totp-progress]");
+      if (barEl) barEl.style.width = `${pct}%`;
+    }
+  });
+
+  if (needsRefetch && !totpFetching) {
+    fetchTotps({ updateDom: true });
+  }
+}
+
+function startTotpTicker() {
+  if (totpTicker) return;
+  totpTicker = setInterval(() => {
+    if (!mounted || !rootEl || rootEl.hidden || document.visibilityState === "hidden") {
+      return;
+    }
+    if (!totpPayload?.available) return;
+    updateTotpDom();
+  }, 250);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && mounted && rootEl && !rootEl.hidden) {
+      updateTotpDom();
+    }
+  });
+}
+
+async function copyTotpForAccount(account, triggerEl) {
+  const entry = getAccountTotp(account);
+  if (!entry?.code) return;
+  try {
+    await copyText(entry.code);
+    context?.toast(`Copied TOTP ${entry.code} (${account.email}).`, "success");
+    if (triggerEl) {
+      triggerEl.classList.add("is-copied");
+      const icon = triggerEl.querySelector(".acc-totp-copy-icon");
+      if (icon) {
+        icon.classList.remove("ph-copy");
+        icon.classList.add("ph-check");
+      }
+      const prevTimer = copiedTotpTimers.get(account.key);
+      if (prevTimer) clearTimeout(prevTimer);
+      copiedTotpTimers.set(
+        account.key,
+        setTimeout(() => {
+          triggerEl.classList.remove("is-copied");
+          if (icon) {
+            icon.classList.remove("ph-check");
+            icon.classList.add("ph-copy");
+          }
+          copiedTotpTimers.delete(account.key);
+        }, 1500),
+      );
+    }
+  } catch {
+    context?.toast("Could not copy TOTP to clipboard.", "error");
+  }
+}
+
+async function ensureAccountPassword(account) {
+  if (revealedPasswords.has(account.key)) {
+    return revealedPasswords.get(account.key);
+  }
+  if (!context || loadingPasswords.has(account.key)) return null;
+  loadingPasswords.add(account.key);
+  render(rootEl);
+  try {
+    const res = await context.api.accountPassword({
+      email: account.email,
+      index: account.index,
+    });
+    if (typeof res?.password === "string") {
+      revealedPasswords.set(account.key, res.password);
+      return res.password;
+    }
+    return null;
+  } catch (error) {
+    context.toast(error.message || "Could not load password.", "error");
+    return null;
+  } finally {
+    loadingPasswords.delete(account.key);
+    render(rootEl);
+  }
+}
+
+async function toggleAccountPassword(account) {
+  if (visiblePasswords.has(account.key)) {
+    visiblePasswords.delete(account.key);
+    render(rootEl);
+    return;
+  }
+  const pw = await ensureAccountPassword(account);
+  if (pw != null) {
+    visiblePasswords.add(account.key);
+    render(rootEl);
+  }
+}
+
+async function copyAccountPassword(account) {
+  const pw = await ensureAccountPassword(account);
+  if (pw == null) return;
+  try {
+    await copyText(pw);
+    context?.toast(`Copied password for ${account.email}.`, "success");
+  } catch {
+    context?.toast("Could not copy password to clipboard.", "error");
+  }
+}
+
 // Two-step delete: a key must be "armed" by a first click before a second
 // click on the confirm button actually deletes anything, so there's no way
 // to remove an account's dashboard data with a single accidental click.
@@ -171,23 +386,92 @@ function protectionPresentation(account) {
 
 function kv(items) {
   return `<dl class="kv">${items
-    .map(
-      ([k, v]) =>
-        `<div><dt>${U.escapeHtml(k)}</dt><dd>${U.escapeHtml(String(v))}</dd></div>`,
-    )
+    .map(([k, v, opts]) => {
+      const content = opts?.raw ? String(v) : U.escapeHtml(String(v));
+      return `<div><dt>${U.escapeHtml(k)}</dt><dd>${content}</dd></div>`;
+    })
     .join("")}</dl>`;
+}
+
+function renderTotpChip(a) {
+  const entry = getAccountTotp(a);
+  if (!entry) return "";
+  const remaining = computeRemainingSec(entry);
+  const period = entry.period || 30;
+  const pct = Math.max(0, Math.min(100, (remaining / period) * 100));
+  const urgent = remaining <= 5;
+  return `
+    <button
+      type="button"
+      class="acc-totp-chip${urgent ? " is-urgent" : ""}"
+      data-totp-chip="${U.escapeAttr(a.key)}"
+      data-totp-raw="${U.escapeAttr(entry.code)}"
+      title="Click to copy live TOTP code for ${U.escapeAttr(a.email)}"
+      aria-label="Copy TOTP code ${U.escapeAttr(entry.code)} (${remaining}s remaining)"
+    >
+      <span class="acc-totp-main">
+        <i class="ph ph-key acc-totp-key-icon" aria-hidden="true"></i>
+        <span class="acc-totp-code" data-totp-code>${U.escapeHtml(formatTotpCode(entry.code))}</span>
+        <span class="acc-totp-timer" data-totp-remaining>${remaining}s</span>
+        <i class="ph ph-copy acc-totp-copy-icon" aria-hidden="true"></i>
+      </span>
+      <span class="acc-totp-bar-track" aria-hidden="true">
+        <span class="acc-totp-bar-fill" data-totp-progress style="width:${pct}%"></span>
+      </span>
+    </button>`;
+}
+
+function renderPasswordField(a) {
+  if (!a.envPasswordAvailable) {
+    if (accountsPayload?.envCredentialsAvailable === false) {
+      return ["Password (.env)", "Unavailable (mount .env)"];
+    }
+    return ["Password (.env)", "Not set"];
+  }
+  const isVisible = visiblePasswords.has(a.key);
+  const isLoading = loadingPasswords.has(a.key);
+  const pw = revealedPasswords.get(a.key);
+  const valueHtml = isVisible && pw != null
+    ? `<span class="acc-secret-value">${U.escapeHtml(pw)}</span>`
+    : `<span class="acc-secret-value acc-secret-masked">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>`;
+
+  return [
+    "Password (.env)",
+    `<span class="acc-secret-row">
+      ${valueHtml}
+      <span class="acc-secret-actions">
+        <button type="button" class="btn btn-icon btn-small" data-toggle-password="${U.escapeAttr(a.key)}" ${isLoading ? "disabled" : ""} aria-label="${isVisible ? "Hide password" : "Show password"}" title="${isVisible ? "Hide password" : "Show password"}">
+          <i class="ph ${isVisible ? "ph-eye-slash" : "ph-eye"}" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="btn btn-icon btn-small" data-copy-password="${U.escapeAttr(a.key)}" ${isLoading ? "disabled" : ""} aria-label="Copy password" title="Copy password">
+          <i class="ph ph-copy" aria-hidden="true"></i>
+        </button>
+      </span>
+    </span>`,
+    { raw: true },
+  ];
 }
 
 function detailGroups(a, protection) {
   const groups = [];
+  const totpStatus = a.envTotpAvailable
+    ? "Set (live code in header)"
+    : a.hasTotp
+      ? accountsPayload?.envCredentialsAvailable === false
+        ? "Set (mount .env for live code)"
+        : "Set"
+      : "Not set";
 
   groups.push([
     "Configuration",
     [
       ["Configured in .env", a.configured ? "Yes" : "No \u2014 seen in logs only"],
+      renderPasswordField(a),
+      ...(a.hasTotp != null || a.envTotpAvailable
+        ? [["TOTP secret", totpStatus]]
+        : []),
       ...(a.geoLocale ? [["Geo locale", a.geoLocale]] : []),
       ...(a.langCode ? [["Language", a.langCode]] : []),
-      ...(a.hasTotp != null ? [["TOTP secret", a.hasTotp ? "Set" : "Not set"]] : []),
       ...(a.hasRecoveryEmail != null
         ? [["Recovery email", a.hasRecoveryEmail ? "Set" : "Not set"]]
         : []),
@@ -344,6 +628,7 @@ function renderAccountPanel(a, live) {
             </h2>
             ${a.index != null ? `<span class="tag-mini acc-tag-account-id">ACCOUNT_${a.index}</span>` : ""}
             ${a.configured ? "" : '<span class="tag-mini">unconfigured</span>'}
+            ${renderTotpChip(a)}
           </div>
         </div>
         <span class="acc-detail-actions">${selectCheckbox}${runButton}</span>
@@ -438,6 +723,30 @@ function render(root) {
     }),
   );
 
+  container.querySelectorAll("button[data-totp-chip]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.totpChip;
+      const account = accounts.find((a) => a.key === key);
+      if (account) copyTotpForAccount(account, btn);
+    }),
+  );
+
+  container.querySelectorAll("button[data-toggle-password]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.togglePassword;
+      const account = accounts.find((a) => a.key === key);
+      if (account) toggleAccountPassword(account);
+    }),
+  );
+
+  container.querySelectorAll("button[data-copy-password]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.copyPassword;
+      const account = accounts.find((a) => a.key === key);
+      if (account) copyAccountPassword(account);
+    }),
+  );
+
   container.querySelectorAll("button[data-arm-delete]").forEach((btn) =>
     btn.addEventListener("click", () => {
       deleteArmed.add(btn.dataset.armDelete);
@@ -490,9 +799,10 @@ export default {
           <p class="empty-note" style="padding:1.25rem">Loading accounts configuration details&hellip;</p>
       </div>
       <p class="hint" style="margin-top: 1.5rem;">Accounts are configured in the bot&rsquo;s <code>.env</code> (<code>ACCOUNT_N_*</code>).
-      The control API exposes full local email addresses but never sends passwords, recovery addresses, TOTP secrets, or proxy credentials.</p>
+      When <code>BOT_ENV_FILE</code> is mounted read-only into the cluster dashboard, live TOTP codes and on-demand password reveal/copy are available here and synced to Rewards Central.</p>
     `;
     mounted = true;
+    startTotpTicker();
 
     U.$("#accountsSelectAll", root).addEventListener("change", (e) => {
       const configured = selectableAccounts();
@@ -510,17 +820,24 @@ export default {
     context = ctx;
     // Don't rebuild the DOM underneath an open day picker.
     if (document.activeElement?.matches?.("select[data-act-day-select]")) return;
-    const [accounts, activity] = await Promise.all([
+    const [accounts, activity, totps] = await Promise.all([
       cached("accounts", ctx.api.accounts, 5000),
       cached("activityDays", () => ctx.api.activityDays(), 5000).catch((e) => {
         activityError = e?.message || "request failed";
         return null;
       }),
+      ctx.api.accountTotps().catch(() => null),
     ]);
     accountsPayload = accounts;
     if (activity) {
       activityPayload = activity;
       activityError = null;
+    }
+    if (totps) {
+      totpPayload = totps;
+      if (typeof totps.serverTime === "number") {
+        totpClockOffsetMs = totps.serverTime - Date.now();
+      }
     }
     this.redraw(ctx);
   },

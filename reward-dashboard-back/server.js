@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
+const { generateTotp, sanitizePayloadForClient } = require("./lib/totp");
 
 const PORT = Number(process.env.PORT || 8084);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
@@ -184,13 +185,16 @@ function requestCookie(req, name) {
 function webSession(req) {
   const ssoUser = String(req.headers["x-authentik-username"] || "").trim();
   if (ssoUser) {
-    const user =
-      usersStore.findById(ssoUser) ||
-      usersStore.listUsers().find((u) => String(u.username || "").toLowerCase() === ssoUser.toLowerCase()) ||
-      usersStore.findById(usersStore.ADMIN_USER_ID);
+    const groups = String(req.headers["x-authentik-groups"] || "")
+      .split("|")
+      .map((g) => g.trim().toLowerCase())
+      .filter(Boolean);
+    const isSsoAdmin = groups.includes("authentik admins");
+    const user = usersStore.findOrProvisionSsoUser({ username: ssoUser, isAdmin: isSsoAdmin });
     if (user) {
       return { token: "sso", userId: user.id, username: user.username, role: user.role, expiresAt: Date.now() + 86400_000, sso: true };
     }
+    return null;
   }
   const token = requestCookie(req, SESSION_COOKIE);
   const session = token && sessions.get(token);
@@ -277,7 +281,7 @@ function readBody(req, limit = 10_000_000) {
 function dashboardData(ownerUserId) {
   const now = Date.now();
   const clusters = getAccessibleApprovedClusters(ownerUserId).map((row) => {
-    const payload = JSON.parse(row.payload || "{}");
+    const payload = sanitizePayloadForClient(JSON.parse(row.payload || "{}"));
     const lastSeenAt = row.lastSeenAt || row.receivedAt;
     const age = now - Date.parse(lastSeenAt || "");
     return { ...row, payload, online: Number.isFinite(age) && age < CLUSTER_OFFLINE_MS, lastSeenAt, lastSeenMinutes: Number.isFinite(age) ? Math.max(0, Math.floor(age / 60_000)) : null };
@@ -788,10 +792,52 @@ const server = http.createServer(async (req, res) => {
     }
   }
   if (pathname === "/api/dashboard" && req.method === "GET") return json(res, 200, dashboardData(userId));
+  if (pathname === "/api/accounts/totp" && req.method === "GET") {
+    const nowMs = Date.now();
+    const codes = {};
+    for (const row of getAccessibleApprovedClusters(userId)) {
+      let payload;
+      try { payload = JSON.parse(row.payload || "{}"); } catch { continue; }
+      for (const acc of payload.accounts || []) {
+        if (!acc || typeof acc.totpSecret !== "string" || !acc.totpSecret.trim()) continue;
+        const emailKey = String(acc.email || "").trim().toLowerCase();
+        if (!emailKey) continue;
+        const totp = generateTotp(acc.totpSecret, nowMs);
+        if (!totp) continue;
+        codes[`${row.id}::${emailKey}`] = {
+          clusterId: row.id,
+          email: acc.email,
+          ...totp,
+        };
+      }
+    }
+    return json(res, 200, { serverTime: nowMs, period: 30, codes });
+  }
+  if (pathname === "/api/accounts/password" && req.method === "POST") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
+    try {
+      const body = await readBody(req, 16_384);
+      const clusterId = String(body?.clusterId || "").trim();
+      const emailKey = String(body?.email || "").trim().toLowerCase();
+      if (!clusterId || !emailKey) return json(res, 400, { error: "clusterId and email are required." });
+      const row = getAccessibleApprovedClusters(userId).find((item) => item.id === clusterId);
+      if (!row) return json(res, 404, { error: "Cluster not found." });
+      const payload = JSON.parse(row.payload || "{}");
+      const acc = (payload.accounts || []).find(
+        (item) => String(item?.email || "").trim().toLowerCase() === emailKey,
+      );
+      if (!acc || typeof acc.password !== "string" || !acc.password) {
+        return json(res, 404, { error: "No password synced for this account." });
+      }
+      return json(res, 200, { clusterId, email: acc.email, password: acc.password });
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+  }
   if (pathname.startsWith("/api/cluster/") && req.method === "GET") {
     const name = decodeURIComponent(pathname.slice("/api/cluster/".length));
     const row = getAccessibleApprovedClusters(userId).find((item) => item.name === name);
-    return row ? json(res, 200, { name: row.name, id: row.id, shared: row.shared, sharedBy: row.sharedBy, receivedAt: row.receivedAt, lastSeenAt: row.lastSeenAt, payload: JSON.parse(row.payload || "{}") }) : json(res, 404, { error: "Cluster not found." });
+    return row ? json(res, 200, { name: row.name, id: row.id, shared: row.shared, sharedBy: row.sharedBy, receivedAt: row.receivedAt, lastSeenAt: row.lastSeenAt, payload: sanitizePayloadForClient(JSON.parse(row.payload || "{}")) }) : json(res, 404, { error: "Cluster not found." });
   }
   const file = pathname === "/" ? "index.html"
     : pathname === "/login" ? "login.html"

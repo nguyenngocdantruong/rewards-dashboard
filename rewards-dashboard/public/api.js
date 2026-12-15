@@ -40,6 +40,9 @@ export const api = {
   activityDays: (days = 14) => call("GET", `/api/activity-days?days=${days}`),
   accounts: (historyDays = 365) =>
     call("GET", `/api/accounts?historyDays=${historyDays}`),
+  accountTotps: () => call("GET", "/api/accounts/totp"),
+  accountPassword: ({ email, index }) =>
+    call("POST", "/api/accounts/password", { email, index }),
   runs: (limit = 50) => call("GET", `/api/runs?limit=${limit}`),
   logs: (limit = 500, level = null) =>
     call(

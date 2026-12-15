@@ -1739,6 +1739,150 @@ details[open] > summary .account-feature-caret i {
   gap: 12px;
 }
 
+.acc-totp-chip {
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  margin-left: 4px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-bg);
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color var(--duration-fast) var(--ease),
+    background var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
+}
+
+.acc-totp-chip:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, var(--canvas));
+}
+
+.acc-totp-chip:active {
+  transform: translateY(1px);
+}
+
+.acc-totp-chip.is-urgent {
+  border-color: var(--amber-border);
+  background: var(--amber-bg);
+}
+
+.acc-totp-chip.is-copied {
+  border-color: var(--positive-border);
+  background: var(--positive-bg);
+}
+
+.acc-totp-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 4px;
+  line-height: 1.2;
+}
+
+.acc-totp-key-icon {
+  font-size: 13px;
+  color: var(--accent-hover);
+}
+
+.acc-totp-chip.is-urgent .acc-totp-key-icon {
+  color: var(--amber);
+}
+
+.acc-totp-chip.is-copied .acc-totp-key-icon,
+.acc-totp-chip.is-copied .acc-totp-copy-icon {
+  color: var(--positive);
+}
+
+.acc-totp-code {
+  font-family: var(--mono);
+  font-size: var(--font-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.acc-totp-timer {
+  font-family: var(--mono);
+  font-size: var(--font-3xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 22px;
+  text-align: right;
+}
+
+.acc-totp-chip.is-urgent .acc-totp-timer {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.acc-totp-copy-icon {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.acc-totp-chip:hover .acc-totp-copy-icon {
+  color: var(--text);
+}
+
+.acc-totp-bar-track {
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.acc-totp-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.9s linear;
+}
+
+.acc-totp-chip.is-urgent .acc-totp-bar-fill {
+  background: var(--amber);
+}
+
+.acc-totp-chip.is-copied .acc-totp-bar-fill {
+  background: var(--positive);
+}
+
+.acc-secret-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.acc-secret-value {
+  font-family: var(--mono);
+  font-size: var(--font-xs);
+  word-break: break-all;
+  min-width: 0;
+}
+
+.acc-secret-masked {
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.acc-secret-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .account-detail-body {
   background: var(--canvas);
   border-bottom: 1px solid var(--border);

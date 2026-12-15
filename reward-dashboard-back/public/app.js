@@ -73,6 +73,136 @@
   const expandedClusters = new Set();
   const expandedTasks = new Set();
 
+  // Central TOTP & Password state
+  let centralTotpPayload = null;
+  let centralTotpClockOffsetMs = 0;
+  let centralTotpFetching = false;
+  let centralTotpTicker = null;
+  const revealedPasswords = new Map(); // "clusterId::emailLower" -> plaintext
+  const visiblePasswords = new Set();
+  const loadingPasswords = new Set();
+
+  function accountCredKey(clusterId, email) {
+    return `${clusterId}::${String(email || '').trim().toLowerCase()}`;
+  }
+
+  async function copyPlainText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      if (!document.execCommand('copy')) throw new Error('Copy failed');
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+
+  function formatTotpCode(code) {
+    const str = String(code || '');
+    return str.length === 6 ? `${str.slice(0, 3)} ${str.slice(3)}` : str;
+  }
+
+  function centralTotpRemaining(entry) {
+    if (!entry) return 0;
+    const period = entry.period || 30;
+    const nowMs = Date.now() + centralTotpClockOffsetMs;
+    if (entry.expiresAt) return Math.max(0, Math.ceil((entry.expiresAt - nowMs) / 1000));
+    return period - (Math.floor(nowMs / 1000) % period);
+  }
+
+  async function loadAccountTotps({ updateDom = true } = {}) {
+    if (centralTotpFetching) return;
+    centralTotpFetching = true;
+    try {
+      const data = await api('/api/accounts/totp');
+      centralTotpPayload = data;
+      if (typeof data?.serverTime === 'number') {
+        centralTotpClockOffsetMs = data.serverTime - Date.now();
+      }
+      if (updateDom) updateCentralTotpDom();
+    } catch {
+      // Ignore transient errors; next tick or dashboard refresh retries.
+    } finally {
+      centralTotpFetching = false;
+    }
+  }
+
+  function updateCentralTotpDom() {
+    if (activeRoute !== 'accounts' || !centralTotpPayload?.codes) return;
+    const host = $('#accountsView');
+    if (!host) return;
+    let needsRefetch = false;
+    host.querySelectorAll('[data-central-totp]').forEach(chip => {
+      const key = chip.dataset.centralTotp;
+      const entry = centralTotpPayload.codes[key];
+      if (!entry) return;
+      const remaining = centralTotpRemaining(entry);
+      const period = entry.period || 30;
+      if (remaining <= 0) needsRefetch = true;
+      const pct = Math.max(0, Math.min(100, (remaining / period) * 100));
+      const formatted = formatTotpCode(entry.code);
+      chip.dataset.totpRaw = entry.code;
+      chip.classList.toggle('is-urgent', remaining <= 5);
+      const codeEl = chip.querySelector('[data-totp-code]');
+      if (codeEl && codeEl.textContent !== formatted) codeEl.textContent = formatted;
+      const remEl = chip.querySelector('[data-totp-remaining]');
+      const remText = `${remaining}s`;
+      if (remEl && remEl.textContent !== remText) {
+        remEl.textContent = remText;
+        const barEl = chip.querySelector('[data-totp-progress]');
+        if (barEl) barEl.style.width = `${pct}%`;
+      }
+    });
+    if (needsRefetch && !centralTotpFetching) {
+      loadAccountTotps({ updateDom: true });
+    }
+  }
+
+  function startCentralTotpTicker() {
+    if (centralTotpTicker) return;
+    centralTotpTicker = setInterval(() => {
+      if (document.visibilityState === 'hidden' || activeRoute !== 'accounts') return;
+      if (!centralTotpPayload?.codes) return;
+      updateCentralTotpDom();
+    }, 250);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && activeRoute === 'accounts') {
+        updateCentralTotpDom();
+      }
+    });
+  }
+
+  async function ensureCentralPassword(clusterId, email) {
+    const key = accountCredKey(clusterId, email);
+    if (revealedPasswords.has(key)) return revealedPasswords.get(key);
+    if (loadingPasswords.has(key)) return null;
+    loadingPasswords.add(key);
+    try {
+      const res = await api('/api/accounts/password', {
+        method: 'POST',
+        body: JSON.stringify({ clusterId, email }),
+      });
+      if (typeof res?.password === 'string') {
+        revealedPasswords.set(key, res.password);
+        return res.password;
+      }
+      return null;
+    } catch (err) {
+      showNotice(err.message || 'Error', true);
+      return null;
+    } finally {
+      loadingPasswords.delete(key);
+    }
+  }
+
   // Cluster editor state
   let editorOpen = false;
   let editorCluster = null;
@@ -975,6 +1105,32 @@
         const errMsg = acc.lastError || acc.lastOutcome || acc.status || 'Error';
         const errTip = kind === 'error' ? `<span class="error-detail" tabindex="0" role="img" aria-label="${esc(errMsg)}" title="${esc(errMsg)}" data-error="${esc(errMsg)}">!</span>` : '';
         const tKey = `${cluster.name}:${acc.email || ''}`;
+        const credKey = accountCredKey(cluster.id, acc.email);
+        const totpEntry = centralTotpPayload?.codes?.[credKey] || null;
+        let totpHtml = '—';
+        if (totpEntry) {
+          const rem = centralTotpRemaining(totpEntry);
+          const pct = Math.max(0, Math.min(100, (rem / (totpEntry.period || 30)) * 100));
+          totpHtml = `<button type="button" class="central-totp-chip${rem <= 5 ? ' is-urgent' : ''}" data-central-totp="${esc(credKey)}" data-totp-raw="${esc(totpEntry.code)}" title="Click to copy TOTP">
+            <span class="central-totp-main">
+              <span class="central-totp-code" data-totp-code>${esc(formatTotpCode(totpEntry.code))}</span>
+              <span class="central-totp-timer" data-totp-remaining>${rem}s</span>
+            </span>
+            <span class="central-totp-bar"><span class="central-totp-bar-fill" data-totp-progress style="width:${pct}%"></span></span>
+          </button>`;
+        } else if (acc.hasTotpSecret) {
+          totpHtml = '<span class="plan-muted">…</span>';
+        }
+        let pwHtml = '—';
+        if (acc.hasPassword) {
+          const isVis = visiblePasswords.has(credKey);
+          const pwVal = revealedPasswords.get(credKey);
+          pwHtml = `<span class="central-pw-cell">
+            <span class="mono central-pw-val${isVis && pwVal != null ? '' : ' is-masked'}">${isVis && pwVal != null ? esc(pwVal) : '••••••••'}</span>
+            <button type="button" class="central-pw-btn" data-toggle-pw="${esc(credKey)}" data-cluster-id="${esc(cluster.id)}" data-email="${esc(acc.email)}" title="${esc(t(isVis ? 'accounts.password.hide' : 'accounts.password.show'))}">${isVis ? '🙈' : '👁'}</button>
+            <button type="button" class="central-pw-btn" data-copy-pw="${esc(credKey)}" data-cluster-id="${esc(cluster.id)}" data-email="${esc(acc.email)}" title="${esc(t('accounts.password.copy'))}">📋</button>
+          </span>`;
+        }
         const taskHtml = acts.length
           ? `<details class="tasks" data-task-key="${esc(tKey)}" ${expandedTasks.has(tKey) ? 'open' : ''}><summary>${esc(t('accounts.tasksCount', {count: acts.length}))}</summary><div class="task-list">${acts.map(tk => `<div class="task"><span>${esc(tk.title || tk.activity || 'Task')}</span><b>${esc(tk.status || 'unknown')}${tk.pointsGained != null ? ` · ${fmtNumber(tk.pointsGained, 0)}` : ''}</b></div>`).join('')}</div></details>`
           : '—';
@@ -983,6 +1139,8 @@
           <td class="mono">${fmtNumber(acc.lastPoints, 0)}</td>
           <td class="mono">${acc.lastGained == null ? '—' : `+${fmtNumber(acc.lastGained, 0)}`}</td>
           <td><span class="status ${kind}">${esc(acc.status || 'unknown')}</span>${errTip}</td>
+          <td>${totpHtml}</td>
+          <td>${pwHtml}</td>
           <td>${taskHtml}</td>
           <td class="mono">${esc(fmtDate(acc.lastEndAt))}</td>
         </tr>`;
@@ -1007,10 +1165,12 @@
               <th>${esc(t('accounts.table.points'))}</th>
               <th>${esc(t('accounts.table.lastGain'))}</th>
               <th>${esc(t('accounts.table.status'))}</th>
+              <th>${esc(t('accounts.table.totp'))}</th>
+              <th>${esc(t('accounts.table.password'))}</th>
               <th>${esc(t('accounts.table.tasks'))}</th>
               <th>${esc(t('accounts.table.lastRun'))}</th>
             </tr></thead>
-            <tbody>${rows || `<tr><td colspan="6">${esc(t('accounts.noAccountsInSnap'))}</td></tr>`}</tbody>
+            <tbody>${rows || `<tr><td colspan="8">${esc(t('accounts.noAccountsInSnap'))}</td></tr>`}</tbody>
           </table></div>
         </div>
       </details>`;
@@ -1098,6 +1258,51 @@
       });
       $('#accToggleAll', host).textContent = shouldOpen ? t('accounts.collapseAll') : t('accounts.expandAll');
     });
+    $('#accDirectory', host).addEventListener('click', async e => {
+      const totpBtn = e.target.closest('button[data-central-totp]');
+      if (totpBtn) {
+        const code = totpBtn.dataset.totpRaw || '';
+        if (!code) return;
+        try {
+          await copyPlainText(code);
+          totpBtn.classList.add('is-copied');
+          setTimeout(() => totpBtn.classList.remove('is-copied'), 1200);
+          showNotice(t('accounts.totp.copied', { code }));
+        } catch {
+          showNotice('Copy failed', true);
+        }
+        return;
+      }
+      const togglePwBtn = e.target.closest('button[data-toggle-pw]');
+      if (togglePwBtn) {
+        const key = togglePwBtn.dataset.togglePw;
+        if (visiblePasswords.has(key)) {
+          visiblePasswords.delete(key);
+          updateDirOnly();
+          return;
+        }
+        const pw = await ensureCentralPassword(togglePwBtn.dataset.clusterId, togglePwBtn.dataset.email);
+        if (pw != null) {
+          visiblePasswords.add(key);
+          updateDirOnly();
+        }
+        return;
+      }
+      const copyPwBtn = e.target.closest('button[data-copy-pw]');
+      if (copyPwBtn) {
+        const email = copyPwBtn.dataset.email;
+        const pw = await ensureCentralPassword(copyPwBtn.dataset.clusterId, email);
+        if (pw == null) return;
+        try {
+          await copyPlainText(pw);
+          showNotice(t('accounts.password.copied', { email: maskEmail(email) }));
+        } catch {
+          showNotice('Copy failed', true);
+        }
+      }
+    });
+    startCentralTotpTicker();
+    if (!centralTotpPayload) loadAccountTotps({ updateDom: false }).then(() => { if (activeRoute === 'accounts') updateDirOnly(); });
     $('#accDirectory', host).addEventListener('toggle', e => {
       const el = e.target;
       if (el.matches('details.cluster')) {
@@ -2560,6 +2765,7 @@
     dashboardLoading = true;
     try {
       dashboard = await api('/api/dashboard');
+      loadAccountTotps({ updateDom: false }).then(() => updateCentralTotpDom());
       dashboardError = '';
       lastUpdatedAt = new Date();
       setConnection(true);

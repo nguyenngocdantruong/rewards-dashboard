@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rewards-dashboard-pwa-v7'
+const CACHE_NAME = 'rewards-dashboard-pwa-v9'
 const ASSETS = [
   '/',
   '/index.html',
@@ -29,6 +29,8 @@ self.addEventListener('fetch', event => {
   const request = event.request
   const url = new URL(request.url)
 
+  if (request.method !== 'GET') return
+
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -41,6 +43,22 @@ self.addEventListener('fetch', event => {
   if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(request).catch(() => caches.match('/index.html'))
+    )
+    return
+  }
+
+  // Network-first for same-origin JS/CSS/assets so updates take effect immediately.
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      fetch(request)
+        .then(response => {
+          if (response && response.status === 200) {
+            const responseClone = response.clone()
+            caches.open(CACHE_NAME).then(cache => cache.put(request, responseClone))
+          }
+          return response
+        })
+        .catch(() => caches.match(request))
     )
     return
   }
