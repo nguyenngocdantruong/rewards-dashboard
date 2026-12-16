@@ -7,7 +7,7 @@ For multi-user runs with a dashboard-managed account roster, see the [opt-in wor
 
 [Multi-user Central, quyền Authentik, điều phối và chuyển 9 tài khoản](docs/managed-central.vi.md)
 
-[Cập nhật cluster Ubuntu, Windows, Docker legacy và worker pool](docs/update-clusters.vi.md)
+[Cập nhật dashboard cluster và bot trên máy từ xa, không build Central](docs/update-clusters.vi.md)
 
 ## Screenshots
 

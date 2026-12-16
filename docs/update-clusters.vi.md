@@ -1,5 +1,48 @@
 # Cập nhật các cluster khác
 
+## Cập nhật dashboard cluster và bot trên máy từ xa
+
+Chạy trong thư mục repo của **từng máy cluster**. Dashboard cluster được build từ `rewards-dashboard/`. Bot dùng image có sẵn `ghcr.io/thenetsky/microsoft-rewards-script:4.3.2`. Đây là phiên bản được ghim trong repo. Bản sửa lỗi webhook nằm trong dashboard cluster. Các lệnh dưới đây không build hoặc chạy `reward-dashboard-back` (Central).
+
+Trên máy đã kết nối Central, vào **Quản trị → Cluster → Sửa** trên [Central](https://rewards.dantruong.cv/runs#admin), bật **Tạm ngừng nhận nick mới** cho riêng máy đó. Chờ các nick đang chạy xong và kiểm tra cả hàng đợi. Sao lưu cấu hình và dữ liệu trước khi cập nhật.
+
+```bash
+git status --short
+git pull --ff-only origin main
+sudo docker ps --format '{{.Names}}  {{.Status}}'
+```
+
+Nếu Git báo xung đột, giữ lại thay đổi cục bộ và xử lý trước khi tiếp tục. Chọn **một** trong hai cách dưới đây theo container đang chạy.
+
+### A. Worker pool managed đã kết nối Central
+
+Áp dụng cho `rewards-worker-pool-dashboard-1` với `/etc/rewards-pool/pool.env` và service `rewards-pool-runner`. Dùng script trong repo vừa pull.
+
+```bash
+bash scripts/update-managed-cluster.sh --check &&
+bash scripts/update-managed-cluster.sh --apply
+```
+
+- `--check` chỉ kiểm tra. Script đọc nhãn Compose để dùng đúng project và file proxy, kiểm tra broker trên host khớp với code trong repo, kiểm tra worker và hàng đợi cục bộ. Trước khi dùng `--apply`, kiểm tra riêng các lượt chờ trên Central.
+- `--apply` tải image bot, build dashboard, kiểm tra lại máy còn rảnh rồi cập nhật riêng service `dashboard`. Bot chạy trong container tạm khi Central giao việc. Không cần khởi động bot thường trực. Giữ nguyên token, khóa, session, broker và Proxy Manager.
+- Nếu đổi tên container, đặt `export POOL_CONTAINER=tên_container` trong Bash trước hai lệnh trên. Với broker cũ hoặc cấu hình riêng, dùng [hướng dẫn cập nhật thủ công](#cập-nhật-code-và-broker). Nếu script dừng, đọc thông báo lỗi và kiểm tra tình trạng máy trước khi cho nhận nick trở lại.
+- Sau khi dashboard báo `healthy`, bỏ chọn **Tạm ngừng nhận nick mới**. Kiểm tra cluster **Online**, số worker và proxy trên Central. Máy đang ở chế độ bảo trì có thể hiển thị **Bảo trì** cho tới khi bỏ chọn.
+- Không chạy lại migration và không dùng lệnh của mục B trên máy đã chuyển sang pool.
+
+### B. Docker legacy có bot chạy thường trực
+
+Áp dụng khi **cả** `microsoft-rewards-script` và `rewards-dashboard` dùng `compose.yaml` ở gốc repo. Giữ nguyên project, file môi trường và thư mục ban đầu. Chờ bot rảnh rồi chạy các lệnh sau để cập nhật cả hai service.
+
+```bash
+sudo docker compose -f compose.yaml config -q &&
+sudo docker compose -f compose.yaml pull microsoft-rewards-script &&
+sudo docker compose -f compose.yaml build rewards-dashboard &&
+sudo docker compose -f compose.yaml up -d --no-deps --no-build --wait microsoft-rewards-script rewards-dashboard &&
+sudo docker compose -f compose.yaml ps microsoft-rewards-script rewards-dashboard
+```
+
+Kiểm tra dashboard, trạng thái bot và đồng bộ ở **Cluster sync**. Cách này giữ kiến trúc legacy. Nếu muốn nhận lượt chạy từ Central, xem [chuyển sang worker pool](migrate-worker-pool.vi.md). Với dashboard độc lập dùng `compose.cluster.yaml`, bot do máy chạy Control API quản lý và cần cập nhật ở đó.
+
 ## Chọn đúng kiểu máy
 
 | Cách cài hiện tại | Cách cập nhật |
@@ -39,7 +82,7 @@ git status --short
 git pull --ff-only origin main
 ```
 
-Với stack mặc định dùng `compose.yaml`, chỉ cập nhật dashboard.
+Nếu muốn giữ nguyên bot trên stack mặc định dùng `compose.yaml`, chỉ cập nhật dashboard.
 
 ```bash
 docker compose -f compose.yaml up -d --build --no-deps --wait rewards-dashboard
@@ -64,7 +107,7 @@ Các lệnh dưới đây dành cho máy đã cài worker pool bằng systemd v�
 
 ### Cập nhật code và broker
 
-Chạy trong Bash từ thư mục gốc repo. Kiểm tra không có worker đang chạy. Nếu máy có file Compose bổ sung, giữ đúng các file đang sử dụng theo kết quả inspect.
+Dùng khi thay đổi mã broker hoặc script cập nhật nhanh không hỗ trợ kiểu cài của bạn. Chạy trong Bash từ thư mục gốc repo. Kiểm tra không có worker đang chạy. Nếu máy có file Compose bổ sung, giữ đúng các file đang sử dụng theo kết quả inspect.
 
 ```bash
 git pull --ff-only origin main
@@ -81,6 +124,7 @@ Nếu có Proxy Manager trên cùng máy, thêm `pool+=(-f compose.pool.proxy.ya
 
 ```bash
 "${pool[@]}" config -q &&
+sudo docker pull ghcr.io/thenetsky/microsoft-rewards-script:4.3.2 &&
 "${pool[@]}" build dashboard &&
 "${pool[@]}" stop dashboard &&
 sudo systemctl stop rewards-pool-runner &&
