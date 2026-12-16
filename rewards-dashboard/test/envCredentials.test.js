@@ -94,7 +94,12 @@ describe("EnvCredentialsStore", () => {
       const totps = store.allTotpCodes(1234567890 * 1000);
       assert.equal(totps.available, true);
       assert.equal(totps.accounts["user@example.com"].code, "005924");
+      assert.equal(totps.accounts["user@example.com"].secret, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
       assert.equal(totps.byIndex[1].code, "005924");
+
+      const snapCreds = store.getSnapshotCredentials({ email: "user@example.com" });
+      assert.equal(snapCreds.password, "secret-pass-1");
+      assert.equal(snapCreds.totpSecret, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
 
       // Modify file and ensure reload
       fs.writeFileSync(

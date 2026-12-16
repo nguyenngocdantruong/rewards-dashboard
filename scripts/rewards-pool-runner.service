@@ -1,0 +1,22 @@
+[Unit]
+Description=Rewards isolated Docker worker broker
+Requires=docker.service
+After=docker.service
+[Service]
+Type=simple
+Environment=POOL_HOST_DATA=/var/lib/rewards-pool/current
+Environment=POOL_SLOTS=2
+Environment=POOL_NETWORK=rewards-dashboard-stack
+Environment=TZ=Asia/Ho_Chi_Minh
+ExecStart=/usr/bin/node /opt/rewards-pool/lib/runnerSocket.js
+ExecStopPost=/usr/bin/rm -f /var/lib/rewards-pool/current/ipc/runner.sock
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/rewards-pool
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target

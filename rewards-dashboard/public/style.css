@@ -3575,3 +3575,22 @@ details[open] > summary .account-feature-caret i {
   .export-buttons { display: grid; grid-template-columns: 1fr; }
   .export-buttons .btn { width: 100%; }
 }
+
+#pool { margin-bottom:1rem; }
+.pool-tools, .pool-job {
+  display:flex; flex-wrap:wrap; align-items:center; gap:.65rem; padding:.8rem 1rem;
+}
+.pool-tools strong, #poolDelete { margin-right:auto; }
+.pool-job { border-top:1px solid var(--border); font-size:.84rem; font-variant-numeric:tabular-nums; }
+.pool-job span:first-child { flex:1 1 12rem; overflow-wrap:anywhere; }
+.pool-job strong { color:var(--focus); }
+.pool-dialog {
+  color:var(--text); background:var(--surface); border:1px solid var(--border-strong);
+  border-radius:8px; padding:1.2rem; width:min(34rem,95vw); max-height:90dvh;
+}
+.pool-dialog::backdrop { background:rgb(0 0 0/.58); }
+.pool-dialog .pool-tools { padding:1rem 0 0; justify-content:flex-end; }
+.pool-dialog [role=alert] { color:var(--negative); }
+.pool-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr)); gap:.85rem; margin:1rem 0; }
+.pool-fields label { display:grid; gap:.35rem; min-width:0; font-size:.84rem; }
+.pool-fields input { width:100%; min-width:0; background:var(--canvas); color:var(--text); border:1px solid var(--border-strong); padding:.5rem; border-radius:5px; }

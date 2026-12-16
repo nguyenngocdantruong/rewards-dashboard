@@ -2,6 +2,8 @@
 
 Cài đặt nhanh toàn bộ **Bot Engine** (`Microsoft-Rewards-Script v4.3.2`) và **Cluster Dashboard** (`rewards-dashboard`) không cần Docker, tự động bỏ qua (auto-skip) các thành phần đã có sẵn.
 
+[Cách cập nhật cluster đã cài và phân biệt legacy với managed](../docs/update-clusters.vi.md)
+
 ---
 
 ## 1. Ubuntu / Debian (1 lệnh, tự chạy khi khởi động máy bằng `systemd`)

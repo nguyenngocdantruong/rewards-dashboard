@@ -17,6 +17,7 @@ target/
 data/
 bot-config/
 bot-sessions/
+.bot-helper/
 
 # Backup files
 *.bak

@@ -42,6 +42,7 @@ module.exports = function createUsersStore(db, { adminUsername, adminPassword, l
     updated_at TEXT NOT NULL
   ) STRICT`);
 
+  db.exec("CREATE TABLE IF NOT EXISTS authentik_identities (subject TEXT PRIMARY KEY, user_id TEXT UNIQUE NOT NULL)");
   const countUsersStmt = db.prepare('SELECT COUNT(*) AS cnt FROM users');
   const getByIdStmt = db.prepare('SELECT * FROM users WHERE id = ?');
   const getByUsernameStmt = db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE');
@@ -169,11 +170,55 @@ module.exports = function createUsersStore(db, { adminUsername, adminPassword, l
     return { deleted: true, id: row.id, username: row.username };
   }
 
+  function provision({ username, isAdmin = false } = {}) {
+    if (isAdmin) {
+      return toPublic(getByIdStmt.get(ADMIN_USER_ID));
+    }
+    const raw = String(username || '').trim();
+    if (!raw) return null;
+    const sanitized = USERNAME_RE.test(raw) ? raw : "sso_" + crypto.createHash("sha256").update(raw).digest("hex").slice(0,32);
+    const cleanUser = sanitized.length >= 3 ? sanitized : `sso_${sanitized || 'user'}`;
+
+    const existing = getByUsernameStmt.get(cleanUser);
+    if (existing) {
+      if (existing.role === 'admin') return null;
+      return toPublic(existing);
+    }
+
+    const id = `usr_${crypto.randomUUID().slice(0, 12)}`;
+    const nowIso = new Date().toISOString();
+    const token = generateIngestToken();
+    const randomPass = crypto.randomBytes(32).toString('hex');
+    try {
+      insertStmt.run(id, cleanUser, hashPassword(randomPass), 'user', token, nowIso, nowIso);
+      return toPublic(getByIdStmt.get(id));
+    } catch {
+      const raced = getByUsernameStmt.get(cleanUser);
+      return raced && raced.role !== 'admin' ? toPublic(raced) : null;
+    }
+  }
+
+  function findOrProvisionSsoUser({ username, isAdmin = false, subject = "" }) {
+    if (isAdmin) return provision({username,isAdmin});
+    const key = String(subject).trim();
+    if (key) {
+      const binding=db.prepare("SELECT user_id FROM authentik_identities WHERE subject=?").get(key);
+      if(binding) return findById(binding.user_id);
+    }
+    const user=provision({username});
+    if(!user) return null;
+    const bound=db.prepare("SELECT subject FROM authentik_identities WHERE user_id=?").get(user.id);
+    if(bound && bound.subject!==key)return null;
+    if(key && !bound)db.prepare("INSERT INTO authentik_identities VALUES(?,?)").run(key,user.id);
+    return user;
+  }
+
   return {
     ADMIN_USER_ID,
     authenticate,
     findById,
     findByIngestToken,
+    findOrProvisionSsoUser,
     listUsers,
     createUser,
     changePassword,

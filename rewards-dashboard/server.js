@@ -18,6 +18,11 @@ const { PendingLoginCodes } = require("./lib/pendingLoginCodes");
 const { mergeAccounts } = require("./lib/accounts");
 const { ActivityStore } = require("./lib/activityStore");
 const { EnvCredentialsStore } = require("./lib/envCredentials");
+const { AccountVault } = require("./lib/accountVault");
+const { WorkerPool } = require("./lib/workerPool");
+const { DockerWorker } = require("./lib/dockerWorker");
+const { SocketRunner } = require("./lib/runnerSocket");
+const { poolApi } = require("./lib/poolApi");
 const EXPORT_FILE = path.join(
   process.env.DATA_DIR || path.join(__dirname, "data"),
   "cluster-export.json",
@@ -46,7 +51,11 @@ const client = new ControlApiClient({
 });
 const store = new Store();
 const pendingLoginCodes = new PendingLoginCodes();
-const envCredentials = new EnvCredentialsStore(BOT_ENV_FILE);
+const poolMode = process.env.WORKER_POOL === "1";
+if (poolMode && !DASHBOARD_AUTH_ENABLED) throw new Error("Worker mode requires dashboard authentication");
+const envCredentials = poolMode
+  ? new AccountVault(store.db,process.env.POOL_KEY,BOT_ENV_FILE,process.env.POOL_CONFIG_FILE)
+  : new EnvCredentialsStore(BOT_ENV_FILE);
 
 const log = (level, msg) => {
   const line = `[server] ${msg}`;
@@ -62,6 +71,61 @@ const activity = new ActivityStore(store.db, {
   resetHourUtc: process.env.ACTIVITY_RESET_HOUR_UTC ? Number(process.env.ACTIVITY_RESET_HOUR_UTC) : null,
 });
 
+const workerLogs = [];
+const pool = poolMode ? new WorkerPool({
+  db:store.db, vault:envCredentials,
+  runner:process.env.POOL_SOCKET
+    ? new SocketRunner(process.env.POOL_SOCKET)
+    : new DockerWorker(path.dirname(EXPORT_FILE)),
+  slots:Number(process.env.POOL_SLOTS || 2),
+  change(snapshot) {
+    backend.bot = {state:pool.active().length ? "running" : "idle"};
+    hub.broadcast("state",currentState());
+    if (snapshot) scheduleAccountFinishedSnapshot("pool");
+  },
+  ingest(event,row) {
+    if (event.kind === "account-skip-v4") activity.recordSkip(event);
+    if (event.kind === "punchcard-progress") activity.recordPunchcard(event);
+    if (["account-start","account-end","account-error","activity-result","streak-protection","earnable"].includes(event.kind)) store.apply(event);
+    if (row) {
+      const entry = {...row,id:pool.lastTs,receivedAt:event.ts,user:row.email,parsed:true,title:event.title};
+      workerLogs.push(entry);
+      if (workerLogs.length>1000) workerLogs.shift();
+      hub.broadcast("log",entry);
+    }
+    if (["account-end","account-error","account-skip-v4"].includes(event.kind)) scheduleAccountFinishedSnapshot(event.kind);
+  },
+  async authorize(job) {
+    if(job.remote.managed)return managedAgent.authorize(job);
+    const config = readExportConfig();
+    if (!config.enabled || config.clusterId!==job.remote.clusterId || exportTarget(config)!==job.remote.endpoint)
+      throw new Error("Sync target changed");
+    const response = await fetch(`${job.remote.endpoint}/api/commands/${job.id}/authorize`, {
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${config.apiToken}`},
+      body:JSON.stringify({clusterId:config.clusterId}),signal:AbortSignal.timeout(5000),
+    });
+    if (!response.ok || !(await response.json()).ok) throw new Error("Run not authorized");
+  },
+  async publish(job,batch) {
+    if(job.remote.managed)return managedAgent.publish(job,batch);
+    const config = readExportConfig();
+    if (!config.enabled || config.clusterId !== job.remote.clusterId || exportTarget(config) !== job.remote.endpoint) {
+      throw new Error("Sync target changed");
+    }
+    const res = await fetch(`${job.remote.endpoint}/api/commands/${job.id}/logs`, {
+      method:"POST",headers:{"Content-Type":"application/json", Authorization:`Bearer ${config.apiToken}`},
+      body:JSON.stringify({clusterId:config.clusterId,...batch}),signal:AbortSignal.timeout(3500),
+    });
+    if (res.status === 404) return {cancel:true};
+    if (!res.ok) throw new Error("Report unavailable");
+    return res.json();
+  },
+}) : null;
+
+const managedAgent = pool && process.env.MANAGED_TOKEN ? require("./lib/managedAgent").agent({
+  pool,db:store.db, endpoint:process.env.CENTRAL_URL, token:process.env.MANAGED_TOKEN,
+  proxyEndpoint:process.env.PROXY_INVENTORY_URL,proxyToken:process.env.PROXY_INVENTORY_TOKEN,log,
+}) : null;
 function readExportConfig() {
   let config;
   try {
@@ -103,9 +167,11 @@ function publicExportConfig(config = readExportConfig()) {
 async function clusterSnapshot() {
   const exportConfig = readExportConfig();
   let apiAccounts = [];
-  try { apiAccounts = (await client.get("/accounts")).accounts || []; } catch {}
+  if (pool) apiAccounts = envCredentials.publicList();
+  else try { apiAccounts = (await client.get("/accounts")).accounts || []; } catch {}
   const histories = store.allAccountHistories({ since: new Date(Date.now() - 365 * 86400000).toISOString() });
   const accounts = mergeAccounts(apiAccounts, store.snapshotAccounts(), histories, store.accountActivities()).map((acc) => {
+    if (pool) return acc;
     const creds = envCredentials.getSnapshotCredentials({
       email: acc.email,
       index: acc.index,
@@ -119,12 +185,13 @@ async function clusterSnapshot() {
     clusterId: exportConfig.clusterId,
     clusterName: exportConfig.clusterName || DISPLAY_NAME,
     sentAt: new Date().toISOString(),
+    capabilities: { liveLogs: true, remoteControl: !managedAgent, workerPool:poolMode, slots:pool?.slots },
     activityResetHourUtc,
     rewardsDayKey,
-    status: currentState(),
+    status: pool ? {botRunning:!!pool.active().length,version:backend.version} : currentState(),
     accounts,
     runs: store.snapshotRuns(100),
-    activity: store.snapshotActivity(250),
+    activity: pool ? [] : store.snapshotActivity(250),
     activityDays: JSON.parse(activity.payload({ days: 30 }).json.toString()).accounts,
   };
 }
@@ -157,6 +224,7 @@ async function sendClusterHeartbeat(config = readExportConfig()) {
         schemaVersion: 1,
         clusterId: config.clusterId,
         clusterName: config.clusterName || DISPLAY_NAME,
+        capabilities: { liveLogs: true, remoteControl: !managedAgent, workerPool:poolMode, slots:pool?.slots },
         sentAt: new Date().toISOString(),
       }),
       signal: AbortSignal.timeout(8000),
@@ -176,16 +244,234 @@ setTimeout(() => sendClusterHeartbeat(), 2000).unref();
 const RUN_SYNC_INTERVAL_MS = Math.max(60_000, Number(process.env.CLUSTER_RUN_SYNC_MS || 5 * 60_000));
 let runSyncTimer = null;
 let runSyncInFlight = false;
+let accountEndSyncTimer = null;
+let remoteCommandInFlight = false;
+let remotePollStopped = false;
+let remotePollAbort = null;
 
 function isBotRunning(bot = backend.bot) {
   return Boolean(bot && bot.state && bot.state !== "idle" && bot.state !== "unknown");
+}
+
+function scheduleAccountFinishedSnapshot(reason = "account-end") {
+  if (accountEndSyncTimer) clearTimeout(accountEndSyncTimer);
+  accountEndSyncTimer = setTimeout(() => {
+    accountEndSyncTimer = null;
+    void (async () => {
+      if (runSyncInFlight) return scheduleAccountFinishedSnapshot(reason);
+      runSyncInFlight = true;
+      try {
+        try { if (!pool) await activity.sync(client, backend.bot); }
+        catch (error) { log("warn", `Could not sync activity after ${reason}: ${error.message}`); }
+        const result = await sendClusterSnapshot();
+        if (result && !result.error) {
+          log("info", `Account completion snapshot (${reason}) sent to the central dashboard.`);
+        }
+      } finally {
+        runSyncInFlight = false;
+      }
+    })();
+  }, 1500);
+  if (accountEndSyncTimer.unref) accountEndSyncTimer.unref();
+}
+
+async function ackRemoteCommand(config, commandId, { status, error = null }) {
+  try {
+    await fetch(`${exportTarget(config)}/api/commands/${encodeURIComponent(commandId)}/ack`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiToken}` },
+      body: JSON.stringify({
+        clusterId: config.clusterId,
+        status,
+        error: error || undefined,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (err) {
+    log("warn", `Failed to ack remote command ${commandId}: ${err.message}`);
+  }
+}
+
+let liveStream;
+async function startRemoteBot(config, command, body) {
+  liveStream?.finish();
+  liveStream = command.streamLogs ? require("./lib/liveLogs").createStream(command, batch =>
+    fetch(`${exportTarget(config)}/api/commands/${encodeURIComponent(command.id)}/logs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiToken}` },
+      body: JSON.stringify({ clusterId: config.clusterId, ...batch }),
+      signal: AbortSignal.timeout(5000),
+    }), query => envCredentials.getSnapshotCredentials(query)) : null;
+  try {
+    await client.request("POST", "/start", { body });
+    liveStream?.start();
+  } catch (error) {
+    liveStream?.cancel();
+    liveStream = null;
+    throw error;
+  }
+}
+
+async function executeRemoteCommand(config, command) {
+  if (!command || !command.id) return;
+  if (command.action !== "start") {
+    await ackRemoteCommand(config, command.id, {
+      status: "failed",
+      error: `Unsupported remote action: ${command.action}`,
+    });
+    return;
+  }
+  if (pool || command.workerPool) {
+    try {
+      if (!pool || !command.workerPool || !Array.isArray(command.targetEmails)) throw new Error("Worker mode mismatch");
+      pool.enqueue({ id:command.id,emails:command.targetEmails,streamLogs:command.streamLogs === true,
+        remote:{clusterId:config.clusterId,endpoint:exportTarget(config)} });
+      await ackRemoteCommand(config,command.id,{status:"succeeded"});
+    } catch (error) {
+      await ackRemoteCommand(config,command.id,{status:error.statusCode===409?"busy":"failed",error:"Worker request rejected"});
+    }
+    return;
+  }
+  if (remoteCommandInFlight) {
+    await ackRemoteCommand(config, command.id, {
+      status: "busy",
+      error: "Cluster is already handling another remote command.",
+    });
+    return;
+  }
+  remoteCommandInFlight = true;
+  try {
+    // Refresh live bot state first so we accurately detect local/cron runs.
+    try {
+      const liveStatus = await client.get("/status");
+      backend.bot = liveStatus;
+    } catch {}
+
+    if (isBotRunning(backend.bot) && !completedBotOutcome(backend.bot)) {
+      await ackRemoteCommand(config, command.id, {
+        status: "busy",
+        error: "Cluster is currently running another task.",
+      });
+      return;
+    }
+
+    if (completedBotOutcome(backend.bot)) {
+      await waitForCompletedBotToIdle();
+    }
+
+    const startBody = command.payload && typeof command.payload === "object" ? command.payload : {};
+    try {
+      await startRemoteBot(config, command, startBody);
+    } catch (err) {
+      if (err.statusCode === 409) {
+        const becameIdle = await waitForCompletedBotToIdle();
+        if (becameIdle) {
+          await startRemoteBot(config, command, startBody);
+        } else {
+          await ackRemoteCommand(config, command.id, {
+            status: "busy",
+            error: "Cluster is currently running another task.",
+          });
+          return;
+        }
+      } else {
+        throw err;
+      }
+    }
+
+    log("info", `Remote start command ${command.id} started successfully.`);
+    await ackRemoteCommand(config, command.id, { status: "succeeded" });
+    try {
+      backend.bot = await client.get("/status");
+      if (backend.bot?.state === "idle") liveStream?.finish();
+      hub.broadcast("state", currentState());
+    } catch {}
+    void sendClusterSnapshot(config);
+  } catch (err) {
+    log("warn", `Remote command ${command.id} failed: ${err.message}`);
+    await ackRemoteCommand(config, command.id, {
+      status: "failed",
+      error: err.message || "Failed to start bot on cluster.",
+    });
+  } finally {
+    remoteCommandInFlight = false;
+  }
+}
+
+function wakeRemoteCommandLoop() {
+  if (remotePollAbort) {
+    try { remotePollAbort.abort(); } catch {}
+  }
+}
+
+async function remoteCommandLoop() {
+  let retryMs = 3000;
+  while (!remotePollStopped) {
+    const config = readExportConfig();
+    if (!config.enabled || !config.endpoint || !config.apiToken || !config.clusterId) {
+      const pause = new AbortController();
+      remotePollAbort = pause;
+      await new Promise(resolve=>{
+        const timer=setTimeout(resolve,5000);
+        pause.signal.addEventListener("abort",()=>{clearTimeout(timer); resolve();},{once:true});
+      });
+      remotePollAbort = null;
+      continue;
+    }
+    const controller = new AbortController();
+    remotePollAbort = controller;
+    const timeout = setTimeout(() => controller.abort(), 35_000);
+    try {
+      const url = `${exportTarget(config)}/api/commands/poll?clusterId=${encodeURIComponent(config.clusterId)}&pool=${poolMode?1:0}`;
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${config.apiToken}`,
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (res.status === 204) {
+        retryMs = 3000;
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      if (res.status === 404 || res.status === 405 || res.status === 501) {
+        // Older central dashboard without remote commands support; back off politely.
+        await new Promise((r) => setTimeout(r, pool && res.status===404 ? 1000 : 30_000));
+        continue;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      retryMs = 3000;
+      const data = await res.json().catch(() => ({}));
+      if (data && data.command) {
+        await executeRemoteCommand(config, data.command);
+      } else {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    } catch (err) {
+      clearTimeout(timeout);
+      if (remotePollStopped) break;
+      if (err?.name === "AbortError") {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      await new Promise((r) => setTimeout(r, retryMs));
+      retryMs = Math.min(30_000, retryMs * 2);
+    } finally {
+      if (remotePollAbort === controller) remotePollAbort = null;
+    }
+  }
 }
 
 async function syncRunningSnapshot(trigger = "interval") {
   if (runSyncInFlight || !isBotRunning()) return;
   runSyncInFlight = true;
   try {
-    try { await activity.sync(client, backend.bot); }
+    try { if (!pool) await activity.sync(client, backend.bot); }
     catch (error) { log("warn", `Could not sync activity during running snapshot: ${error.message}`); }
     const result = await sendClusterSnapshot();
     if (result && !result.error) {
@@ -216,7 +502,7 @@ function stopRunSyncTimer() {
 }
 
 const scheduler = new Scheduler({
-  client,
+  client: pool ? {post:(_,body)=>pool.local(body)} : client,
   store,
   isBusy: () =>
     Boolean(
@@ -285,6 +571,7 @@ let lastHealthyCheckedAt = null;
 function currentState() {
   const botOutcome = completedBotOutcome(backend.bot);
   return {
+    workerPool:pool ? {slots:pool.slots,jobs:pool.view()} : undefined,
     reachable: backend.reachable,
     authRequired: backend.authRequired,
     authOk: backend.authOk,
@@ -324,11 +611,19 @@ hub.on("entry", (entry) => {
     const line = entryToDockerLine(entry);
     const event = line ? parseLine(line) : null;
     if (event) {
+      liveStream?.entry(event);
       // Card progress only exists in this log line; idempotent, so replays are harmless.
       if (event.kind === "punchcard-progress") activity.recordPunchcard(event);
       if (event.kind === "account-skip-v4") activity.recordSkip(event);
       store.apply(event);
       hub.broadcast("state", currentState());
+      if (event.kind === "account-end" || event.kind === "account-skip-v4") {
+        const evTs = event.ts ? Date.parse(event.ts) : NaN;
+        const isLiveEvent = Number.isFinite(evTs) ? (Date.now() - evTs) < 90_000 : true;
+        if (isLiveEvent) {
+          scheduleAccountFinishedSnapshot(event.kind);
+        }
+      }
       if (event.kind === "login-number") {
         pendingLoginCodes.add(event.userName, event.number, event.ts);
         hub.broadcast("codes", { codes: pendingLoginCodes.list() });
@@ -348,6 +643,7 @@ hub.on("status", (status) => {
   const wasRunning = isBotRunning(backend.bot);
   backend.bot = status;
   const nowRunning = isBotRunning(status);
+  if ((status.state === "idle" && !remoteCommandInFlight) || status.reason === "exit") liveStream?.finish();
 
   if (nowRunning) {
     startRunSyncTimer(!wasRunning);
@@ -455,6 +751,7 @@ async function pollOnce() {
 
   try {
     backend.bot = await client.get("/status");
+    if (backend.bot?.state === "idle" && !remoteCommandInFlight) liveStream?.finish();
   } catch (e) {
     // Do not keep reporting a previous "running" snapshot when the status
     // endpoint is unavailable (for example while the Control API restarts).
@@ -692,6 +989,14 @@ async function handleApi(req, res, url) {
   const { pathname, searchParams } = url;
   const method = req.method || "GET";
 
+  if (pool) {
+    if (method !== "GET" && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)
+      return sendJson(res,403,{error:"Invalid origin"});
+    if(managedAgent&&pathname==="/api/control/start"&&method==="POST")
+      return sendJson(res,202,await managedAgent.local(await readJsonBody(req)));
+    const result = await poolApi(pool,pathname,method,searchParams,()=>readJsonBody(req),workerLogs);
+    if (result !== undefined) return sendJson(res,200,result);
+  }
   if (pathname === "/api/cluster-export" && method === "GET") {
     return sendJson(res, 200, publicExportConfig());
   }
@@ -722,6 +1027,7 @@ async function handleApi(req, res, url) {
       catch { return sendJson(res, 400, { error: "Enter a valid endpoint URL and optional port." }); }
     }
     writeExportConfig(config);
+    wakeRemoteCommandLoop();
     const snapshotResult = config.enabled ? await sendClusterSnapshot(config) : null;
     return sendJson(res, 200, { ...publicExportConfig(config), snapshotResult });
   }
@@ -780,7 +1086,7 @@ async function handleApi(req, res, url) {
     let apiAccounts = [];
     let apiError = null;
     try {
-      const data = await client.get("/accounts");
+      const data = pool ? {accounts:envCredentials.publicList()} : await client.get("/accounts");
       apiAccounts = data.accounts || [];
     } catch (e) {
       apiError = e.statusCode === 401 ? AUTH_HINT : e.message;
@@ -800,6 +1106,7 @@ async function handleApi(req, res, url) {
         : null;
     const histories =
       effectiveHistoryDays > 0 ? store.allAccountHistories({ since }) : {};
+    const poolAccounts = pool ? new Map(envCredentials.list().map(a=>[a.index,a])) : null;
     const mergedAccounts = mergeAccounts(
       apiAccounts,
       store.snapshotAccounts(),
@@ -807,11 +1114,11 @@ async function handleApi(req, res, url) {
       store.accountActivities(),
     ).map((acc) => ({
       ...acc,
-      envTotpAvailable: envCredentials.hasTotp({
+      envTotpAvailable: pool ? !!poolAccounts.get(acc.index)?.TOTP_SECRET : envCredentials.hasTotp({
         email: acc.email,
         index: acc.index,
       }),
-      envPasswordAvailable: envCredentials.hasPassword({
+      envPasswordAvailable: pool ? !!poolAccounts.get(acc.index)?.PASSWORD : envCredentials.hasPassword({
         email: acc.email,
         index: acc.index,
       }),
@@ -826,7 +1133,9 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === "/api/accounts/totp" && method === "GET") {
-    return sendJson(res, 200, envCredentials.allTotpCodes());
+    const totps = envCredentials.allTotpCodes();
+    if (pool) for (const record of Object.values(totps.byIndex)) delete record.secret;
+    return sendJson(res, 200, totps);
   }
 
   if (pathname === "/api/accounts/password" && method === "POST") {
@@ -863,7 +1172,7 @@ async function handleApi(req, res, url) {
     let exits = [];
     let apiError = null;
     try {
-      const data = await client.get(`/history?limit=${limit}`);
+      const data = pool ? {runs:[]} : await client.get(`/history?limit=${limit}`);
       exits = data.runs || [];
     } catch (e) {
       apiError = e.statusCode === 401 ? AUTH_HINT : e.message;
@@ -1102,7 +1411,12 @@ async function handleApi(req, res, url) {
 }
 
 const server = http.createServer((req, res) => {
-  if (!isDashboardAuthorized(req)) return requireDashboardAuth(res);
+  if(process.env.AUTHENTIK_ONLY==="1" || managedAgent) {
+    if(req.url!=="/api/health" && (!req.headers["x-authentik-username"]||!String(req.headers["x-authentik-groups"]||"").toLowerCase().split("|").map(s=>s.trim()).includes("authentik admins")))
+      return sendJson(res,403,{error:"Authentik admin required"});
+    if(managedAgent && !["GET","HEAD"].includes(req.method) && !["/api/pool/cancel","/api/control/start"].includes(req.url))
+      return sendJson(res,409,{error:"Quản lý tài khoản, cấu hình và lịch tại Central."});
+  }else if (!isDashboardAuthorized(req)) return requireDashboardAuth(res);
 
   const url = new URL(req.url, "http://localhost");
   const pathname = url.pathname;
@@ -1114,6 +1428,7 @@ const server = http.createServer((req, res) => {
 
   if (pathname.startsWith("/api/")) {
     return handleApi(req, res, url).catch((e) => {
+      if (e.statusCode) return sendJson(res,e.statusCode,{error:e.message});
       log("error", `Request failed: ${e.message}`);
       if (!res.headersSent) sendJson(res, 500, { error: e.message });
     });
@@ -1122,13 +1437,13 @@ const server = http.createServer((req, res) => {
   return serveStatic(res, pathname);
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, pool && !process.env.POOL_SOCKET ? "127.0.0.1" : undefined, () => {
   log("info", `Rewards dashboard listening on :${PORT}`);
   log(
     "info",
     `Control API: ${CONTROL_API_URL}${CONTROL_API_TOKEN ? " (token set)" : " (no token)"}`,
   );
-  if (!CONTROL_API_TOKEN) {
+  if (!pool && !CONTROL_API_TOKEN) {
     log(
       "warn",
       "CONTROL_API_TOKEN is empty - this only works if the Control API runs without an API_TOKEN.",
@@ -1144,14 +1459,24 @@ server.listen(PORT, () => {
     "info",
     `Dashboard authentication: ${DASHBOARD_AUTH_ENABLED ? `enabled (user: ${DASHBOARD_USERNAME})` : "disabled"}`,
   );
-  scheduler.init();
+  if (pool) {
+    Object.assign(backend,{reachable:true,authOk:true,version:"4.3.2",name:"Worker pool",bot:{state:"idle"}});
+    pool.init();
+    pool.change(true);
+    setInterval(()=>{ if (pool.active().length) pool.change(); },1000).unref();
+  }
+  if(managedAgent) managedAgent.start();
+  else scheduler.init();
   backend.schedule = describeSchedule(scheduler.get());
-  hub.start();
-  pollLoop();
+  if (!pool) { hub.start(); pollLoop(); }
+  if(!managedAgent)void remoteCommandLoop();
 });
 
 function shutdown() {
   log("info", "Shutting down…");
+  remotePollStopped = true;
+  wakeRemoteCommandLoop();
+  pool?.close();
   scheduler.stop();
   hub.stop();
   store.close();

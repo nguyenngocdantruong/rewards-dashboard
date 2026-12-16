@@ -1,3 +1,4 @@
+import {mountPool,updatePool} from "./pool.js";
 import * as U from "../util.js";
 import { cached } from "../api.js";
 import {
@@ -61,6 +62,138 @@ function formatTotpCode(code) {
   return str;
 }
 
+const BASE32_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function decodeBase32Bytes(secret) {
+  let clean = String(secret || "").trim();
+  if (/^otpauth:\/\//i.test(clean)) {
+    try {
+      clean = (new URL(clean).searchParams.get("secret") || "").trim();
+    } catch {
+      return null;
+    }
+  }
+  clean = clean.toUpperCase().replace(/[\s-]+/g, "").replace(/=+$/g, "");
+  if (!clean) return null;
+  let bits = 0;
+  let value = 0;
+  const out = [];
+  for (let i = 0; i < clean.length; i += 1) {
+    const idx = BASE32_ALPHA.indexOf(clean[i]);
+    if (idx === -1) return null;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((value >>> bits) & 0xff);
+    }
+  }
+  return out.length ? new Uint8Array(out) : null;
+}
+
+function sha1Bytes(msg) {
+  const len = msg.length;
+  const bitLen = len * 8;
+  const paddedLen = Math.ceil((len + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(msg);
+  buf[len] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x67452301;
+  let h1 = 0xefcdab89;
+  let h2 = 0x98badcfe;
+  let h3 = 0x10325476;
+  let h4 = 0xc3d2e1f0;
+  const w = new Uint32Array(80);
+
+  for (let i = 0; i < paddedLen; i += 64) {
+    for (let j = 0; j < 16; j += 1) w[j] = view.getUint32(i + j * 4, false);
+    for (let j = 16; j < 80; j += 1) {
+      const n = w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16];
+      w[j] = ((n << 1) | (n >>> 31)) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let j = 0; j < 80; j += 1) {
+      let f, k;
+      if (j < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+      else if (j < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+      else if (j < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+      else { f = b ^ c ^ d; k = 0xca62c1d6; }
+      const temp = ((((a << 5) | (a >>> 27)) >>> 0) + f + e + k + w[j]) >>> 0;
+      e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = temp;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+  }
+
+  const out = new Uint8Array(20);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0, false);
+  outView.setUint32(4, h1, false);
+  outView.setUint32(8, h2, false);
+  outView.setUint32(12, h3, false);
+  outView.setUint32(16, h4, false);
+  return out;
+}
+
+function hmacSha1(keyBytes, msgBytes) {
+  let key = keyBytes.length > 64 ? sha1Bytes(keyBytes) : keyBytes;
+  const oPad = new Uint8Array(64 + 20);
+  const iPad = new Uint8Array(64 + msgBytes.length);
+  for (let i = 0; i < 64; i += 1) {
+    const k = i < key.length ? key[i] : 0;
+    oPad[i] = k ^ 0x5c;
+    iPad[i] = k ^ 0x36;
+  }
+  iPad.set(msgBytes, 64);
+  oPad.set(sha1Bytes(iPad), 64);
+  return sha1Bytes(oPad);
+}
+
+function computeClientTotp(secret, nowMs, period = 30, digits = 6) {
+  const key = decodeBase32Bytes(secret);
+  if (!key) return null;
+  const epochSec = Math.floor(nowMs / 1000);
+  const counter = Math.floor(epochSec / period);
+  const counterBytes = new Uint8Array(8);
+  const view = new DataView(counterBytes.buffer);
+  view.setUint32(0, Math.floor(counter / 0x100000000), false);
+  view.setUint32(4, counter >>> 0, false);
+  const hmac = hmacSha1(key, counterBytes);
+  const offset = hmac[19] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  const code = String(binary % (10 ** digits)).padStart(digits, "0");
+  const remainingSec = period - (epochSec % period);
+  return { code, remainingSec, period, expiresAt: (counter + 1) * period * 1000 };
+}
+
+function liveTotpForAccount(account) {
+  const entry = getAccountTotp(account);
+  if (!entry) return null;
+  const period = entry.period || 30;
+  const nowMs = Date.now() + totpClockOffsetMs;
+  if (entry.secret) {
+    const local = computeClientTotp(entry.secret, nowMs, period, 6);
+    if (local) return { ...entry, ...local, clientComputed: true };
+  }
+  return {
+    ...entry,
+    remainingSec: computeRemainingSec(entry),
+    period,
+    clientComputed: false,
+  };
+}
+
 function getAccountTotp(account) {
   if (!totpPayload?.available) return null;
   const emailKey = account.email?.trim().toLowerCase();
@@ -112,11 +245,11 @@ function updateTotpDom() {
   rootEl.querySelectorAll("[data-totp-chip]").forEach((chip) => {
     const acc = byKey.get(chip.dataset.totpChip);
     if (!acc) return;
-    const entry = getAccountTotp(acc);
+    const entry = liveTotpForAccount(acc);
     if (!entry) return;
-    const remaining = computeRemainingSec(entry);
+    const remaining = entry.remainingSec;
     const period = entry.period || 30;
-    if (remaining <= 0) needsRefetch = true;
+    if (!entry.clientComputed && remaining <= 0) needsRefetch = true;
 
     const pct = Math.max(0, Math.min(100, (remaining / period) * 100));
     const urgent = remaining <= 5;
@@ -159,7 +292,7 @@ function startTotpTicker() {
 }
 
 async function copyTotpForAccount(account, triggerEl) {
-  const entry = getAccountTotp(account);
+  const entry = liveTotpForAccount(account);
   if (!entry?.code) return;
   try {
     await copyText(entry.code);
@@ -249,7 +382,7 @@ const deleting = new Set();
 function controlState() {
   const status = context?.status;
   const usable = Boolean(status?.reachable && status?.authOk !== false);
-  const running = Boolean(status?.botRunning);
+  const running = Boolean(status?.botRunning && !status.workerPool);
   return { usable, running };
 }
 
@@ -313,7 +446,7 @@ async function runSelectedAccounts() {
   const excludedAccountIndexes = configured
     .filter((a) => !selectedForBatch.has(a.index))
     .map((a) => a.index);
-  const startBody = excludedAccountIndexes.length ? { excludedAccountIndexes } : {};
+  const startBody = context.status?.workerPool ? {selectedIndexes} : excludedAccountIndexes.length ? { excludedAccountIndexes } : {};
 
   batchRunning = true;
   render(rootEl);
@@ -394,9 +527,9 @@ function kv(items) {
 }
 
 function renderTotpChip(a) {
-  const entry = getAccountTotp(a);
+  const entry = liveTotpForAccount(a);
   if (!entry) return "";
-  const remaining = computeRemainingSec(entry);
+  const remaining = entry.remainingSec;
   const period = entry.period || 30;
   const pct = Math.max(0, Math.min(100, (remaining / period) * 100));
   const urgent = remaining <= 5;
@@ -465,7 +598,7 @@ function detailGroups(a, protection) {
   groups.push([
     "Configuration",
     [
-      ["Configured in .env", a.configured ? "Yes" : "No \u2014 seen in logs only"],
+      [context?.status?.workerPool ? "In roster" : "Configured in .env", a.configured ? "Yes" : "No \u2014 seen in logs only"],
       renderPasswordField(a),
       ...(a.hasTotp != null || a.envTotpAvailable
         ? [["TOTP secret", totpStatus]]
@@ -533,9 +666,12 @@ function renderAccountPanel(a, live) {
       ? "pending"
       : displayStatus;
 
+  const locked = context?.status?.workerPool?.jobs.some(job=>job.emails.includes(a.email.toLowerCase()));
+  const edit = context?.status?.workerPool && a.configured
+    ? `<button class="btn btn-small" type="button" data-edit-account="${a.index}" ${locked?"disabled":""}>Edit</button>` : "";
   const runButton =
     a.configured && Number.isInteger(a.index)
-      ? `<button type="button" class="btn btn-primary btn-small acc-run-button" data-run-account="${a.index}" aria-label="Run only ACCOUNT_${a.index}" ${!usable || running || launching.has(a.index) ? "disabled" : ""
+      ? `<button type="button" class="btn btn-primary btn-small acc-run-button" data-run-account="${a.index}" aria-label="Run only ACCOUNT_${a.index}" ${!usable || running || locked || launching.has(a.index) ? "disabled" : ""
       } title="Run only ACCOUNT_${a.index}"><i class="ph ph-play acc-run-icon" aria-hidden="true"></i><span class="acc-run-label">${launching.has(a.index) ? "Starting\u2026" : "Run only"}</span></button>`
       : "";
 
@@ -631,7 +767,7 @@ function renderAccountPanel(a, live) {
             ${renderTotpChip(a)}
           </div>
         </div>
-        <span class="acc-detail-actions">${selectCheckbox}${runButton}</span>
+        <span class="acc-detail-actions">${edit}${selectCheckbox}${runButton}</span>
       </div>
       <div class="panel-body account-detail-body" id="${detailsId}" ${isExpanded ? "" : "hidden"}>
         ${detailGroups(a, protection)}
@@ -782,6 +918,7 @@ export default {
     context = ctx;
     root.innerHTML = `
       <p class="notice notice--warn" id="accountsError" hidden></p>
+      <section class="panel" id="pool" hidden></section>
       <div class="panel batch-select-box" id="accountsBatchToolbar">
           <div class="batch-select-header">
               <h2 class="batch-select-title">Batch run</h2>
@@ -798,9 +935,17 @@ export default {
       <div id="accountsContainer">
           <p class="empty-note" style="padding:1.25rem">Loading accounts configuration details&hellip;</p>
       </div>
-      <p class="hint" style="margin-top: 1.5rem;">Accounts are configured in the bot&rsquo;s <code>.env</code> (<code>ACCOUNT_N_*</code>).
+      <p id="envNote" class="hint" style="margin-top: 1.5rem;">Accounts are configured in the bot&rsquo;s <code>.env</code> (<code>ACCOUNT_N_*</code>).
       When <code>BOT_ENV_FILE</code> is mounted read-only into the cluster dashboard, live TOTP codes and on-demand password reveal/copy are available here and synced to Rewards Central.</p>
     `;
+    mountPool(root,ctx,async()=>{
+      revealedPasswords.clear();
+      visiblePasswords.clear();
+      selectedForBatch.clear();
+      ctx.invalidate();
+      await this.refresh(ctx);
+    });
+    updatePool(root,ctx.status?.workerPool);
     mounted = true;
     startTotpTicker();
 
@@ -816,7 +961,18 @@ export default {
     });
   },
 
+  onState(status) {
+    if (!mounted) return;
+    const before = rootEl.querySelector("#poolJobs")?.dataset.key;
+    updatePool(rootEl,status.workerPool);
+    if (before!==rootEl.querySelector("#poolJobs")?.dataset.key && accountsPayload) {
+      render(rootEl);
+      context.refresh();
+    }
+  },
+
   async refresh(ctx) {
+    updatePool(rootEl,ctx.status?.workerPool);
     context = ctx;
     // Don't rebuild the DOM underneath an open day picker.
     if (document.activeElement?.matches?.("select[data-act-day-select]")) return;

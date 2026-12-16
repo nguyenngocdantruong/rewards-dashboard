@@ -10,8 +10,8 @@ const { generateTotp, sanitizePayloadForClient } = require("./lib/totp");
 const PORT = Number(process.env.PORT || 8084);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const TOKEN = process.env.AGGREGATOR_API_TOKEN || "";
-const USER = process.env.DASHBOARD_USERNAME || "";
-const PASS = process.env.DASHBOARD_PASSWORD || "";
+const USER = process.env.DASHBOARD_USERNAME || "admin";
+const PASS = process.env.DASHBOARD_PASSWORD || crypto.randomBytes(32).toString("hex");
 const PUBLIC_DIR = path.join(__dirname, "public");
 const CLUSTER_OFFLINE_MS = 30 * 60 * 1000;
 if (!TOKEN) throw new Error("AGGREGATOR_API_TOKEN must be set");
@@ -126,10 +126,84 @@ const countClustersByUser = db.prepare("SELECT owner_user_id AS ownerUserId, COU
 const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 const planner = require("./lib/planner");
 const clusterShares = require("./lib/cluster-shares")(db);
+const clusterCommands = require("./lib/cluster-commands")(db);
+const { createManaged, vaultKey } = require("./lib/managed");
+const managedWatchers = new Map();
+const managed = createManaged({db, key:vaultKey(DATA_DIR),notify(uid){
+  for(const [stream,viewer] of managedWatchers){
+    if(viewer===uid||viewer==="admin")stream.write("event: refresh\ndata: {}\n\n");
+  }
+}});
+function maintain(method) {
+  try { managed[method](); } catch (err) { console.error("Managed scheduler", err.code || err.name); }
+}
+setInterval(()=>maintain("tick"), 5000).unref();
+setInterval(()=>maintain("prune"), 3600000).unref();
+maintain("prune");
+const sseClients = new Map(); // userId -> Set<res>
+
+function addSseClient(userId, res) {
+  let set = sseClients.get(userId);
+  if (!set) {
+    set = new Set();
+    sseClients.set(userId, set);
+  }
+  set.add(res);
+}
+
+function removeSseClient(userId, res) {
+  const set = sseClients.get(userId);
+  if (!set) return;
+  set.delete(res);
+  if (set.size === 0) sseClients.delete(userId);
+}
+
+function broadcastToUsers(userIds, eventName, data) {
+  const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+  const unique = new Set(userIds.filter(Boolean));
+  for (const uid of unique) {
+    const set = sseClients.get(uid);
+    if (!set) continue;
+    for (const res of [...set]) {
+      if (res.writableEnded) {
+        removeSseClient(uid, res);
+        continue;
+      }
+      if (["run-logs","account-progress"].includes(eventName) && !res.hasLogAccess()) {
+        removeSseClient(uid, res);
+        res.end();
+        continue;
+      }
+      try { res.write(payload); } catch { removeSseClient(uid, res); }
+    }
+  }
+}
+
+function notifyClusterAudience(clusterId, ownerUserId, eventName, data) {
+  const sharedIds = clusterId && ownerUserId
+    ? clusterShares.listSharedTargetUserIds(clusterId, ownerUserId)
+    : [];
+  broadcastToUsers([ownerUserId, ...sharedIds], eventName, data);
+}
+
+const sseKeepaliveTimer = setInterval(() => {
+  for (const [uid, set] of sseClients) {
+    for (const res of [...set]) {
+      if (res.writableEnded) {
+        removeSseClient(uid, res);
+        continue;
+      }
+      try { res.write(": ping\n\n"); } catch { removeSseClient(uid, res); }
+    }
+  }
+}, 25_000);
+if (sseKeepaliveTimer.unref) sseKeepaliveTimer.unref();
+
 function getAccessibleApprovedClusters(userId = usersStore.ADMIN_USER_ID) {
   const counts = clusterShares.shareCountsByOwner(userId);
   const owned = getApprovedClusters.all(userId).map((row) => ({
     ...row,
+    ownerUserId: userId,
     shared: false,
     sharedBy: null,
     shareCount: counts.get(row.id) || 0,
@@ -140,6 +214,38 @@ function getAccessibleApprovedClusters(userId = usersStore.ADMIN_USER_ID) {
   }));
   return [...owned, ...shared];
 }
+const approvedLogSource = db.prepare("SELECT 1 FROM clusters WHERE cluster_id = ? AND owner_user_id = ? AND status = 'approved'");
+function logAccess({clusterId, owner, user}) {
+  if (!approvedLogSource.get(clusterId, owner)) return null;
+  if (owner === user) return { runAll: true, shareAll: true };
+  return clusterShares.listSharesForCluster(clusterId, owner).find(share => share.targetUserId === user);
+}
+function canRunPoolCommand(cmd) {
+  const share = logAccess({clusterId:cmd.clusterId,owner:cmd.ownerUserId,user:cmd.requestedByUserId});
+  return share && (share.runAll || cmd.targetEmails.every(email=>share.runnableEmails.includes(email.toLowerCase())));
+}
+// A viewer may see account state, never another user's log, job id or job totals.
+function observeAccounts(s, viewer, response) {
+  if (!approvedLogSource.get(s.clusterId,s.owner)) return;
+  const audiences = [{targetUserId:s.owner,shareAll:true}, ...clusterShares.listSharesForCluster(s.clusterId,s.owner)];
+  for (const share of audiences) {
+    const user = share.targetUserId;
+    if (user===s.user || (viewer && user!==viewer) || !sseClients.has(user)) continue;
+    const states = {};
+    for (const email of s.targets) {
+      if (!share.shareAll && !share.sharedEmails.includes(email)) continue;
+      const phase = s.status==="interrupted" ? "interrupted" : s.progress.phase;
+      const state = s.progress.states?.[email];
+      states[email] = state && state!=="running" ? state : phase==="running" && !state ? "queued" : phase;
+    }
+    if (!Object.keys(states).length) continue;
+    const data = {clusterId:s.clusterId, states, active:s.status==="live"};
+    if (response) response.write(`event: account-progress\ndata: ${JSON.stringify(data)}\n\n`);
+    else broadcastToUsers([user],"account-progress",data);
+  }
+}
+const liveLogs = require("./lib/live-logs")(broadcastToUsers, logAccess, observeAccounts);
+setInterval(() => liveLogs.prune(), 15000).unref();
 const rewardPlanner = require("./lib/planner-store")(db, (userId = usersStore.ADMIN_USER_ID) => getAccessibleApprovedClusters(userId), { uploadsDir: UPLOADS_DIR });
 
 function validClusterId(value) {
@@ -184,26 +290,19 @@ function requestCookie(req, name) {
 }
 function webSession(req) {
   const ssoUser = String(req.headers["x-authentik-username"] || "").trim();
-  if (ssoUser) {
+  if (ssoUser && (process.env.REQUIRE_AUTHENTIK_UID!=="1"||req.headers["x-authentik-uid"])) {
     const groups = String(req.headers["x-authentik-groups"] || "")
       .split("|")
       .map((g) => g.trim().toLowerCase())
       .filter(Boolean);
     const isSsoAdmin = groups.includes("authentik admins");
-    const user = usersStore.findOrProvisionSsoUser({ username: ssoUser, isAdmin: isSsoAdmin });
+    const user = usersStore.findOrProvisionSsoUser({ username: ssoUser, isAdmin: isSsoAdmin,subject:req.headers["x-authentik-uid"] });
     if (user) {
       return { token: "sso", userId: user.id, username: user.username, role: user.role, expiresAt: Date.now() + 86400_000, sso: true };
     }
     return null;
   }
-  const token = requestCookie(req, SESSION_COOKIE);
-  const session = token && sessions.get(token);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(token);
-    return null;
-  }
-  return { token, ...session };
+  return null;
 }
 function sameOrigin(req) {
   const origin = req.headers.origin;
@@ -281,10 +380,49 @@ function readBody(req, limit = 10_000_000) {
 function dashboardData(ownerUserId) {
   const now = Date.now();
   const clusters = getAccessibleApprovedClusters(ownerUserId).map((row) => {
-    const payload = sanitizePayloadForClient(JSON.parse(row.payload || "{}"));
+    const rawPayload = sanitizePayloadForClient(JSON.parse(row.payload || "{}"));
+    const clusterOwnerId = row.shared ? row.ownerUserId : ownerUserId;
+    const isOwner = !row.shared;
+    const runnableSet = new Set(Array.isArray(row.runnableEmails) ? row.runnableEmails : []);
+    const accountsWithPerms = Array.isArray(rawPayload.accounts)
+      ? rawPayload.accounts.map((acc) => {
+          const emailKey = String(acc?.email || "").trim().toLowerCase();
+          const runnableTarget = Boolean(acc?.configured && Number.isInteger(acc?.index));
+          const canRun = runnableTarget && (isOwner || Boolean(row.runAll) || runnableSet.has(emailKey));
+          return { ...acc, canRun };
+        })
+      : [];
+    const payload = { ...rawPayload, accounts: accountsWithPerms };
     const lastSeenAt = row.lastSeenAt || row.receivedAt;
     const age = now - Date.parse(lastSeenAt || "");
-    return { ...row, payload, online: Number.isFinite(age) && age < CLUSTER_OFFLINE_MS, lastSeenAt, lastSeenMinutes: Number.isFinite(age) ? Math.max(0, Math.floor(age / 60_000)) : null };
+    const online = Number.isFinite(age) && age < CLUSTER_OFFLINE_MS;
+    const remoteControl = Boolean(
+      payload?.capabilities?.remoteControl ||
+      clusterCommands.isPollerRecent(clusterOwnerId, row.id),
+    );
+    const botRunning = Boolean(payload?.status?.botRunning);
+    const activeCmd = clusterCommands.getActiveCommand(row.id, clusterOwnerId);
+    const latestCmd = activeCmd || clusterCommands.getLatestCommand(row.id, clusterOwnerId);
+    const remoteBusy = !payload.capabilities?.workerPool && (botRunning || Boolean(activeCmd));
+    const commandStatus = clusterCommands.summarizeForViewer(latestCmd, {
+      viewerUserId: ownerUserId,
+      isOwner,
+    });
+    const canRunAll = isOwner || Boolean(row.shareAll && row.runAll);
+    const canRunAny = accountsWithPerms.some((acc) => acc.canRun);
+    return {
+      ...row,
+      payload,
+      online,
+      remoteControl,
+      botRunning,
+      remoteBusy,
+      canRunAll,
+      canRunAny,
+      commandStatus,
+      lastSeenAt,
+      lastSeenMinutes: Number.isFinite(age) ? Math.max(0, Math.floor(age / 60_000)) : null,
+    };
   });
   const pendingClusters = getPendingClusters.all(ownerUserId);
   const accounts = clusters.flatMap((cluster) => (cluster.payload.accounts || []).map((account) => ({ ...account, cluster: cluster.name, clusterId: cluster.id, clusterOnline: cluster.online })));
@@ -434,29 +572,146 @@ const server = http.createServer(async (req, res) => {
     const apiUser = resolveApiUser(req);
     if (!apiUser) return json(res, 401, { error: "Invalid API token." });
     try {
-      const result = receiveClusterHeartbeat(apiUser.id, await readBody(req, 4096), new Date().toISOString());
+      const body = await readBody(req, 4096);
+      const result = receiveClusterHeartbeat(apiUser.id, body, new Date().toISOString());
+      if (result.status === 200 && result.body?.clusterId) {
+        if (body?.capabilities?.remoteControl) {
+          clusterCommands.markPollerSeen(apiUser.id, result.body.clusterId);
+        }
+        notifyClusterAudience(result.body.clusterId, apiUser.id, "update", {
+          reason: "ping",
+          clusterId: result.body.clusterId,
+        });
+      }
       return json(res, result.status, result.body);
     } catch (error) { return json(res, 400, { error: error.message }); }
   }
-  if (pathname === "/api/login" && req.method === "POST") {
-    if (!sameOrigin(req)) return json(res, 403, { error: "Login request origin was rejected." });
-    if (loginBlocked(req)) return json(res, 429, { error: "Too many login attempts. Try again in 15 minutes." });
+  if (pathname === "/api/commands/poll" && req.method === "GET") {
+    const apiUser = resolveApiUser(req);
+    if (!apiUser) return json(res, 401, { error: "Invalid API token." });
+    const clusterId = String(url.searchParams.get("clusterId") || "").trim();
+    if (!clusterId || !validClusterId(clusterId)) {
+      return json(res, 400, { error: "A valid clusterId is required." });
+    }
+    const row = getClusterById.get(clusterId, apiUser.id);
+    if (!row || row.status !== "approved") {
+      return json(res, 404, { error: "Approved cluster not found." });
+    }
+    const wasRecentPoller = clusterCommands.isPollerRecent(apiUser.id, clusterId);
+    updateClusterHeartbeat.run(new Date().toISOString(), clusterId, apiUser.id);
+    clusterCommands.markPollerSeen(apiUser.id, clusterId);
+    if (!wasRecentPoller) {
+      notifyClusterAudience(clusterId, apiUser.id, "update", {
+        reason: "remote-online",
+        clusterId,
+      });
+    }
+    let abortCb = null;
+    const onClose = () => { if (abortCb) abortCb(); };
+    req.on("close", onClose);
     try {
-      const body = await readBody(req, 4096);
-      const user = usersStore.authenticate(body.username, body.password);
-      recordLoginFailure(req, Boolean(user));
-      if (!user) return json(res, 401, { error: "Username or password is incorrect." });
-      for (const [token, session] of sessions) {
-        if (session.expiresAt <= Date.now()) sessions.delete(token);
+      const cmd = await clusterCommands.waitForCommand(clusterId, apiUser.id, {
+        timeoutMs: 25_000,
+        onAbort: (fn) => { abortCb = fn; },
+      });
+      req.off("close", onClose);
+      if (res.writableEnded || req.destroyed) return;
+      if (!cmd) {
+        res.writeHead(204, { ...securityHeaders(), "Cache-Control": "no-store" });
+        return res.end();
       }
-      while (sessions.size >= 200) sessions.delete(sessions.keys().next().value);
-      const sessionToken = crypto.randomBytes(32).toString("hex");
-      const expiresAt = Date.now() + SESSION_TTL_MS;
-      sessions.set(sessionToken, { userId: user.id, username: user.username, role: user.role, expiresAt });
-      setSessionCookie(res, sessionToken);
-      return json(res, 200, { ok: true, userId: user.id, username: user.username, role: user.role, expiresAt });
+      const { streamLogs, workerPool, ...botPayload } = cmd.payload;
+      if (workerPool && url.searchParams.get("pool") !== "1") {
+        clusterCommands.ackCommand({...cmd,commandId:cmd.id,status:"failed",error:"Pool unavailable"});
+        return json(res,409,{error:"Pool unavailable"});
+      }
+      if (workerPool && !canRunPoolCommand(cmd)) {
+        clusterCommands.ackCommand({...cmd,commandId:cmd.id,status:"failed",error:"Permission revoked"});
+        return json(res,403,{error:"Permission revoked"});
+      }
+      liveLogs.open(cmd);
+      notifyClusterAudience(clusterId, apiUser.id, "update", {
+        reason: "command-running",
+        clusterId,
+        commandId: cmd.id,
+      });
+      return json(res, 200, {
+        command: {
+          id: cmd.id,
+          action: cmd.action,
+          payload: botPayload,
+          ...(streamLogs || workerPool ? { streamLogs, workerPool, targetEmails: cmd.targetEmails } : {}),
+          createdAt: cmd.createdAt,
+        },
+      });
+    } catch (error) {
+      req.off("close", onClose);
+      if (!res.writableEnded) return json(res, 500, { error: error.message });
+      return;
+    }
+  }
+  const authorizeMatch = pathname.match(/^\/api\/commands\/([^/]+)\/authorize$/);
+  if (authorizeMatch && req.method === "POST") {
+    const owner = resolveApiUser(req);
+    if (!owner) return json(res,401,{error:"Invalid API token."});
+    try {
+      const {clusterId} = await readBody(req,4096);
+      const cmd = clusterCommands.lookup(authorizeMatch[1],clusterId,owner.id);
+      if (!cmd?.payload.workerPool || !["running","succeeded"].includes(cmd.status) ||
+          liveLogs.cancelling(cmd.id) || !canRunPoolCommand(cmd)) return json(res,403,{error:"Permission revoked."});
+      return json(res,200,{ok:true});
+    } catch { return json(res,400,{error:"Invalid request"}); }
+  }
+  const logsMatch = pathname.match(/^\/api\/commands\/([^/]+)\/logs$/);
+  if (logsMatch && req.method === "POST") {
+    const apiUser = resolveApiUser(req);
+    if (!apiUser) return json(res, 401, { error: "Invalid API token." });
+    try {
+      const body = await readBody(req, 320 * 1024);
+      if (!Array.isArray(body?.rows)) return json(res, 400, { error: "Invalid log batch." });
+      if (!liveLogs.has(logsMatch[1]) && typeof body.clusterId === "string") {
+        const cmd = clusterCommands.lookup(logsMatch[1],body.clusterId,apiUser.id);
+        if (cmd?.payload.workerPool && ["running","succeeded"].includes(cmd.status)) liveLogs.open(cmd);
+      }
+      if (!liveLogs.append(logsMatch[1], apiUser.id, body)) return json(res, 404, { error: "Stream not found." });
+      return json(res, 200, { ok: true, cancel:liveLogs.cancelling(logsMatch[1]) });
     } catch (error) { return json(res, 400, { error: error.message }); }
   }
+  const cmdAckMatch = pathname.match(/^\/api\/commands\/([^/]+)\/ack$/);
+  if (cmdAckMatch && req.method === "POST") {
+    const apiUser = resolveApiUser(req);
+    if (!apiUser) return json(res, 401, { error: "Invalid API token." });
+    let commandId;
+    try { commandId = decodeURIComponent(cmdAckMatch[1]); }
+    catch { return json(res, 400, { error: "Invalid command ID." }); }
+    try {
+      const body = await readBody(req, 8192);
+      const clusterId = String(body?.clusterId || "").trim();
+      const status = String(body?.status || "").trim();
+      if (!clusterId || !["succeeded", "failed", "busy"].includes(status)) {
+        return json(res, 400, { error: "clusterId and valid status (succeeded|failed|busy) are required." });
+      }
+      const updated = clusterCommands.ackCommand({
+        commandId,
+        clusterId,
+        ownerUserId: apiUser.id,
+        status,
+        error: body?.error || null,
+      });
+      if (!updated) return json(res, 404, { error: "Active command not found." });
+      if (updated.status !== "succeeded") liveLogs.interrupt(updated.id);
+      notifyClusterAudience(clusterId, apiUser.id, "update", {
+        workerPool:!!updated.payload.workerPool,
+        reason: "command-ack",
+        clusterId,
+        commandId: updated.id,
+        status: updated.status,
+        ...(updated.payload.workerPool ? {} : {requestedByUserId:updated.requestedByUserId}),
+      });
+      return json(res, 200, { ok: true, status: updated.status });
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+  if (pathname === "/api/login") return json(res,403,{error:"Đăng nhập qua Authentik."});
   if (pathname === "/api/session" && req.method === "GET") {
     const session = webSession(req);
     if (!session) return json(res, 401, { authenticated: false });
@@ -471,7 +726,7 @@ const server = http.createServer(async (req, res) => {
       userId: fresh.id,
       username: fresh.username,
       role: fresh.role,
-      ingestToken: fresh.ingestToken,
+      ...(fresh.id==="admin"?{ingestToken:fresh.ingestToken}:{}),
       expiresAt: session.expiresAt,
     });
   }
@@ -493,9 +748,59 @@ const server = http.createServer(async (req, res) => {
       if (pathname === "/api/test") return json(res, 200, { ok: true, message: `Connection and API token verified (${apiUser.username}).` });
       const receivedAt = new Date().toISOString();
       const result = receiveClusterSnapshot(apiUser.id, body, receivedAt);
+      if (result.status === 200 && result.body?.clusterId) {
+        if (body?.capabilities?.remoteControl) {
+          clusterCommands.markPollerSeen(apiUser.id, result.body.clusterId);
+        }
+        notifyClusterAudience(result.body.clusterId, apiUser.id, "update", {
+          reason: "ingest",
+          clusterId: result.body.clusterId,
+        });
+      } else if (result.status === 202) {
+        broadcastToUsers([apiUser.id], "update", { reason: "pending-cluster" });
+      }
       return json(res, result.status, result.body);
     } catch (error) { return json(res, 400, { error: error.message }); }
   }
+  if (pathname === "/api/agent" && req.method === "POST") {
+    try {
+      const body=await readBody(req,256*1024);
+      return json(res,200,managed.agent(req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1],body));
+    } catch(e){return json(res,e.statusCode||400,{error:"Invalid worker request"});}
+  }
+  const currentSession = webSession(req);
+  if (!currentSession) return json(res,401,{error:"Cần đăng nhập qua Authentik."});
+  const userId = currentSession.userId;
+  const isAdmin = userId === usersStore.ADMIN_USER_ID;
+  if(pathname==="/api/managed/events" && req.method==="GET"){
+    res.writeHead(200,{...securityHeaders(),"Content-Type":"text/event-stream","Cache-Control":"no-store","X-Accel-Buffering":"no"});
+    managedWatchers.set(res,userId);
+    res.write(": ready\n\n");
+    const timer=setInterval(()=>res.write(": alive\n\n"),15000);
+    req.on("close",()=>{managedWatchers.delete(res);clearInterval(timer);});
+    return;
+  }
+  if (pathname === "/api/managed") {
+    try {
+      if(req.method==="GET")return json(res,200,managed.state(userId,url.searchParams.get("run")));
+      if(req.method!=="POST"||!sameOrigin(req)||!req.headers["content-type"]?.startsWith("application/json"))
+        return json(res,403,{error:"Invalid origin or request"});
+      const body=await readBody(req,65536);
+      if(webSession(req)?.userId!==userId)return json(res,403,{error:"Access revoked"});
+      const result=await managed.action(userId,body,req.headers["x-authentik-username"]);
+      return json(res,200,result||{ok:true});
+    } catch(e){return json(res,e.statusCode||400,{error:e.statusCode?e.message:"Không xử lý được yêu cầu. Kiểm tra dữ liệu và thử lại."});}
+  }
+  if (pathname==="/runs"||pathname==="/managed.html"||(!isAdmin&&["/","/index.html","/login"].includes(pathname))) {
+    res.writeHead(200,{...securityHeaders(),"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store",
+      "Content-Security-Policy":"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"});
+    return res.end(fs.readFileSync(path.join(PUBLIC_DIR,"managed.html")));
+  }
+  if (!isAdmin&&!["/managed.js","/managed.css","/favicon.svg"].includes(pathname))
+    return json(res,403,{error:"Admin access required."});
+  if(pathname==="/login"){res.writeHead(302,{Location:"/"});return res.end();}
+  if(pathname.startsWith("/api/users")&&req.method!=="GET"||pathname==="/api/account/password")
+    return json(res,403,{error:"Quản lý người dùng qua Authentik và trang điều phối."});
   if (pathname === "/api/public/challenge" && req.method === "GET") {
     const ip = loginKey(req);
     const rl = checkRateLimit(`ch:${ip}`, 20, 60 * 1000);
@@ -570,29 +875,14 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, planner.analyze(wallets, body.config || {}));
     } catch (error) { return json(res, 400, { error: error.message }); }
   }
-  const loginFiles = new Set(["/login", "/login.css", "/login.js"]);
-  const publicFiles = new Set(["/caculate", "/calculate", "/caculate.js", "/app.css", "/i18n.js", "/icons.js", "/favicon.svg"]);
-  const currentSession = webSession(req);
-  if (loginFiles.has(pathname)) {
-    if (currentSession) {
-      res.writeHead(302, { ...securityHeaders(), Location: "/", "Cache-Control": "no-store" });
-      return res.end();
-    }
-  } else if (!publicFiles.has(pathname) && !currentSession) {
-    if (pathname.startsWith("/api/")) return json(res, 401, { error: "Login required." });
-    res.writeHead(302, { ...securityHeaders(), Location: "/login", "Cache-Control": "no-store" });
-    return res.end();
-  }
-  const userId = currentSession?.userId || usersStore.ADMIN_USER_ID;
   const userPlanner = rewardPlanner.forUser(userId);
-
-  if (pathname === "/api/account/password" && req.method === "POST") {
-    if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
-    try {
-      const body = await readBody(req, 4096);
-      return json(res, 200, usersStore.changePassword(userId, { currentPassword: body.currentPassword, newPassword: body.newPassword }));
-    } catch (error) { return json(res, 400, { error: error.message }); }
+  const cancelMatch = pathname.match(/^\/api\/commands\/([^/]+)\/cancel$/);
+  if (cancelMatch && req.method === "POST") {
+    if (!sameOrigin(req)) return json(res,403,{error:"Invalid origin"});
+    if (!liveLogs.cancel(cancelMatch[1],userId)) return json(res,404,{error:"Active job not found"});
+    return json(res,202,{ok:true});
   }
+
   if (pathname === "/api/account/ingest-token/regenerate" && req.method === "POST") {
     if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
     try {
@@ -608,28 +898,6 @@ const server = http.createServer(async (req, res) => {
         const counts = new Map(countClustersByUser.all().map((row) => [row.ownerUserId, row.cnt]));
         const users = usersStore.listUsers().map((u) => ({ ...u, clusterCount: counts.get(u.id) || 0 }));
         return json(res, 200, { users });
-      }
-      if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
-      if (pathname === "/api/users" && req.method === "POST") {
-        const body = await readBody(req, 4096);
-        const created = usersStore.createUser(body);
-        return json(res, 201, { ok: true, user: created });
-      }
-      const userPassMatch = pathname.match(/^\/api\/users\/([^/]+)\/password$/);
-      if (userPassMatch && req.method === "PATCH") {
-        const body = await readBody(req, 4096);
-        return json(res, 200, usersStore.changePassword(decodeURIComponent(userPassMatch[1]), { newPassword: body.newPassword, force: true }));
-      }
-      const userDelMatch = pathname.match(/^\/api\/users\/([^/]+)$/);
-      if (userDelMatch && req.method === "DELETE") {
-        const targetId = decodeURIComponent(userDelMatch[1]);
-        const result = usersStore.deleteUser(targetId, userId);
-        rewardPlanner.forUser(targetId).deleteUserData();
-        clusterShares.deleteByUser(targetId);
-        deleteClustersByUser.run(targetId);
-        deleteRevokedByUser.run(targetId);
-        invalidateUserSessions(targetId);
-        return json(res, 200, result);
       }
       return json(res, 404, { error: "Route not found." });
     } catch (error) { return json(res, 400, { error: error.message }); }
@@ -711,6 +979,7 @@ const server = http.createServer(async (req, res) => {
     const owned = getClusterById.get(clusterId, userId);
     if (!owned) return json(res, 404, { error: "Cluster not found." });
     const shares = clusterShares.revokeShare(clusterId, userId, targetUserId);
+    broadcastToUsers([userId, targetUserId], "update", { reason: "share-updated", clusterId });
     return json(res, 200, { ok: true, shares });
   }
   const shareListMatch = pathname.match(/^\/api\/clusters\/([^/]+)\/shares$/);
@@ -735,8 +1004,145 @@ const server = http.createServer(async (req, res) => {
         targetUserId,
         shareAll: Boolean(body.shareAll),
         sharedEmails: Array.isArray(body.sharedEmails) ? body.sharedEmails : [],
+        runAll: Boolean(body.runAll),
+        runnableEmails: Array.isArray(body.runnableEmails) ? body.runnableEmails : [],
       });
+      broadcastToUsers([userId, targetUserId], "update", { reason: "share-updated", clusterId });
       return json(res, 200, { ok: true, shares });
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+  const clusterCmdMatch = pathname.match(/^\/api\/clusters\/([^/]+)\/commands$/);
+  if (clusterCmdMatch && req.method === "POST") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "Request origin was rejected." });
+    let clusterId;
+    try { clusterId = decodeURIComponent(clusterCmdMatch[1]); }
+    catch { return json(res, 400, { error: "Invalid cluster ID." }); }
+    const accessible = getAccessibleApprovedClusters(userId).find((item) => item.id === clusterId);
+    if (!accessible) return json(res, 404, { error: "Cluster not found." });
+    const clusterOwnerId = accessible.shared ? accessible.ownerUserId : userId;
+    const fullRow = getClusterById.get(clusterId, clusterOwnerId);
+    if (!fullRow || fullRow.status !== "approved") {
+      return json(res, 404, { error: "Cluster not found." });
+    }
+    let fullPayload = {};
+    try { fullPayload = JSON.parse(fullRow.payload || "{}"); } catch {}
+    const lastSeenAt = fullRow.lastSeenAt || fullRow.receivedAt;
+    const age = Date.now() - Date.parse(lastSeenAt || "");
+    const online = Number.isFinite(age) && age < CLUSTER_OFFLINE_MS;
+    const remoteControl = Boolean(
+      fullPayload?.capabilities?.remoteControl ||
+      clusterCommands.isPollerRecent(clusterOwnerId, clusterId),
+    );
+    if (!remoteControl) {
+      return json(res, 409, { error: "Cluster này đang chạy phiên bản cũ, chưa hỗ trợ chạy từ xa." });
+    }
+    if (!online) {
+      return json(res, 409, { error: "Cluster đang offline, không thể gửi lệnh chạy." });
+    }
+    const workerPool = fullPayload?.capabilities?.workerPool === true;
+    if (!workerPool && fullPayload?.status?.botRunning) {
+      return json(res, 409, { error: "Cluster đang chạy tác vụ khác, vui lòng thử lại sau." });
+    }
+    try {
+      const body = await readBody(req, 32 * 1024);
+      const mode = String(body?.mode || "single").trim();
+      const allFullAccounts = Array.isArray(fullPayload.accounts) ? fullPayload.accounts : [];
+      const configuredAccounts = allFullAccounts.filter(
+        (acc) => acc && acc.configured && Number.isInteger(acc.index) && typeof acc.email === "string",
+      );
+      if (!configuredAccounts.length) {
+        return json(res, 409, { error: "Cluster chưa có tài khoản nào được cấu hình để chạy." });
+      }
+      const byEmail = new Map(
+        configuredAccounts.map((acc) => [acc.email.trim().toLowerCase(), acc]),
+      );
+      const isOwner = !accessible.shared;
+      const sharedViewEmails = new Set(
+        accessible.shareAll
+          ? configuredAccounts.map((acc) => acc.email.trim().toLowerCase())
+          : (accessible.sharedEmails || []),
+      );
+      const runnableSet = new Set(Array.isArray(accessible.runnableEmails) ? accessible.runnableEmails : []);
+
+      let startBody = {};
+      let targetEmails = [];
+
+      if (mode === "all") {
+        if (!isOwner && !(accessible.shareAll && accessible.runAll)) {
+          return json(res, 403, { error: "Bạn không có quyền chạy toàn bộ cluster này." });
+        }
+        startBody = {};
+        targetEmails = configuredAccounts.map((acc) => acc.email);
+      } else if (mode === "single" || mode === "selected") {
+        const rawEmails = Array.isArray(body?.emails)
+          ? body.emails
+          : (typeof body?.email === "string" ? [body.email] : []);
+        const requested = [...new Set(
+          rawEmails.map((e) => String(e || "").trim().toLowerCase()).filter(Boolean),
+        )];
+        if (!requested.length) {
+          return json(res, 400, { error: "Cần chọn ít nhất 1 tài khoản để chạy." });
+        }
+        const matched = [];
+        for (const emailKey of requested) {
+          const acc = byEmail.get(emailKey);
+          if (!acc) {
+            return json(res, 404, { error: "Không tìm thấy tài khoản phù hợp trên cluster." });
+          }
+          if (!isOwner) {
+            const allowedView = accessible.shareAll || sharedViewEmails.has(emailKey);
+            const allowedRun = Boolean(accessible.runAll) || runnableSet.has(emailKey);
+            if (!allowedView || !allowedRun) {
+              return json(res, 403, { error: "Bạn không có quyền chạy kiếm điểm cho tài khoản này." });
+            }
+          }
+          matched.push(acc);
+        }
+        targetEmails = matched.map((acc) => acc.email);
+        if (matched.length === 1) {
+          startBody = { accountIndex: matched[0].index };
+        } else {
+          const selectedIdx = new Set(matched.map((acc) => acc.index));
+          const excludedAccountIndexes = configuredAccounts
+            .filter((acc) => !selectedIdx.has(acc.index))
+            .map((acc) => acc.index);
+          startBody = excludedAccountIndexes.length ? { excludedAccountIndexes } : {};
+        }
+      } else {
+        return json(res, 400, { error: "Chế độ chạy không hợp lệ (single|selected|all)." });
+      }
+
+      if (workerPool) {
+        if (liveLogs.busy(clusterId,clusterOwnerId,targetEmails)) return json(res,409,{error:"Account queued or running."});
+        startBody = {workerPool:true};
+      }
+      if (body.streamLogs === true) {
+        if (!fullPayload.capabilities?.liveLogs) return json(res, 409, { error: "Cluster does not support live logs." });
+        startBody.streamLogs = true;
+      }
+      const enqueued = clusterCommands.enqueueCommand({
+        clusterId,
+        ownerUserId: clusterOwnerId,
+        requestedByUserId: userId,
+        action: "start",
+        payload: startBody,
+        targetEmails,
+      });
+      if (!enqueued.ok) {
+        return json(res, enqueued.status || 409, { error: enqueued.error });
+      }
+      notifyClusterAudience(clusterId, clusterOwnerId, "update", {
+        reason: "command-queued",
+        clusterId,
+        commandId: enqueued.command.id,
+      });
+      return json(res, 202, {
+        ok: true,
+        command: clusterCommands.summarizeForViewer(enqueued.command, {
+          viewerUserId: userId,
+          isOwner,
+        }),
+      });
     } catch (error) { return json(res, 400, { error: error.message }); }
   }
   if (pathname === "/api/clusters" && req.method === "POST") {
@@ -790,6 +1196,22 @@ const server = http.createServer(async (req, res) => {
       } catch (error) { db.exec("ROLLBACK"); return json(res, 500, { error: error.message }); }
       return json(res, 200, { ok: true, deleted: true });
     }
+  }
+  if (pathname === "/api/events" && req.method === "GET") {
+    res.writeHead(200, {
+      ...securityHeaders(),
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, ts: Date.now() })}\n\n`);
+    res.hasLogAccess = () => currentSession.expiresAt > Date.now() &&
+      (currentSession.sso || sessions.has(currentSession.token));
+    addSseClient(userId, res);
+    liveLogs.replay(userId, res);
+    req.on("close", () => removeSseClient(userId, res));
+    return;
   }
   if (pathname === "/api/dashboard" && req.method === "GET") return json(res, 200, dashboardData(userId));
   if (pathname === "/api/accounts/totp" && req.method === "GET") {
@@ -852,4 +1274,13 @@ const server = http.createServer(async (req, res) => {
   });
 });
 server.listen(PORT, "0.0.0.0", () => console.log(`reward-dashboard-back listening on :${PORT}`));
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { db.close(); server.close(() => process.exit(0)); });
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
+  clusterCommands.closeAllWaiters();
+  for (const set of sseClients.values()) {
+    for (const res of set) { try { res.end(); } catch {} }
+  }
+  sseClients.clear();
+  for(const stream of managedWatchers.keys())stream.end();
+  db.close();
+  server.close(() => process.exit(0));
+});

@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0d1117" id="themeColorMeta" />
+    <title>Tailscale Proxy Manager</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("ts_proxy_manager_theme");
+          var theme = saved === "light" || saved === "dark"
+            ? saved
+            : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+          document.documentElement.dataset.theme = theme;
+          var meta = document.getElementById("themeColorMeta");
+          if (meta) meta.setAttribute("content", theme === "light" ? "#f6f8fa" : "#0d1117");
+        } catch (e) {}
+      })();
+    </script>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css"
+    />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#mainContent" data-i18n="skip.main">Chuyển đến nội dung chính</a>
+
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <i class="ph ph-git-branch"></i>
+          </span>
+          <span class="brand-name" data-i18n="app.brand">Proxy Console</span>
+        </div>
+
+        <nav class="nav-tabs" role="tablist" data-i18n-aria-label="nav.label" aria-label="Khu vực quản lý">
+          <button
+            type="button"
+            class="nav-tab is-active"
+            role="tab"
+            aria-selected="true"
+            data-tab="nodes"
+            id="tabBtnNodes"
+          >
+            <i class="ph ph-globe-hemisphere-west" aria-hidden="true"></i>
+            <span data-i18n="nav.nodes">Exit Nodes</span>
+            <span class="tab-count" id="tabCountNodes">0</span>
+          </button>
+          <button
+            type="button"
+            class="nav-tab"
+            role="tab"
+            aria-selected="false"
+            data-tab="accounts"
+            id="tabBtnAccounts"
+          >
+            <i class="ph ph-users" aria-hidden="true"></i>
+            <span data-i18n="nav.accounts">Tài khoản (.env)</span>
+            <span class="tab-count" id="tabCountAccounts">0</span>
+          </button>
+          <button
+            type="button"
+            class="nav-tab"
+            role="tab"
+            aria-selected="false"
+            data-tab="settings"
+            id="tabBtnSettings"
+          >
+            <i class="ph ph-key" aria-hidden="true"></i>
+            <span data-i18n="nav.settings">Tailscale Key</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <div class="bot-ctl" id="botControlWrap">
+            <button
+              type="button"
+              class="pending-pill"
+              id="pendingDetailsBtn"
+              hidden
+              aria-expanded="false"
+              aria-controls="pendingPopover"
+            >
+              <span class="status-dot is-amber" aria-hidden="true"></span>
+              <span id="pendingLabel">0 thay đổi</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              id="globalRestartBotBtn"
+            >
+              <i class="ph ph-arrows-clockwise" aria-hidden="true"></i>
+              <span id="globalRestartLabel" data-i18n="bot.restart">Restart Bot</span>
+            </button>
+          </div>
+
+          <div class="pref-controls">
+            <div class="lang-switch" data-i18n-aria-label="language.label" role="group" aria-label="Language">
+              <button type="button" class="lang-btn" data-lang="vi" aria-pressed="true">VI</button>
+              <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-icon"
+              id="themeToggleBtn"
+              aria-label="Chuyển giao diện sáng/tối"
+              title="Chuyển giao diện sáng/tối"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+                <path class="moon" d="M21 14a9 9 0 0 1-11-11 9.2 9.2 0 1 0 11 11Z"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="user-chip" id="userChip" data-i18n-title="user.adminTitle" title="Quản trị viên đã xác thực qua Authentik">
+            <i class="ph ph-shield-check" aria-hidden="true"></i>
+            <span id="adminUsername">admin</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="pending-drawer" id="pendingPopover" hidden>
+        <div class="pending-drawer-inner">
+          <div class="pending-drawer-head">
+            <strong id="pendingDrawerTitle">Thay đổi .env chưa áp dụng cho bot</strong>
+            <span class="muted" id="botStateSummary"></span>
+          </div>
+          <ul class="pending-list" id="pendingChangeList"></ul>
+          <div class="pending-confirm" id="botRunningWarning" hidden>
+            <i class="ph ph-warning" aria-hidden="true"></i>
+            <span data-i18n="bot.runningWarning">Bot đang chạy kiếm điểm. Khởi động lại lúc này sẽ ngắt phiên chạy hiện tại.</span>
+            <button type="button" class="btn btn-danger btn-sm" id="forceRestartBotBtn" data-i18n="bot.forceRestart">
+              Vẫn Restart Bot
+            </button>
+            <button type="button" class="btn btn-sm" id="cancelForceRestartBtn" data-i18n="common.cancel">
+              Hủy
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="mainContent" class="workspace">
+      <div class="banner-alert" id="globalErrorBanner" role="alert" hidden></div>
+
+      <!-- TAB 1: EXIT NODES -->
+      <section class="tab-view" id="viewNodes" role="tabpanel" aria-labelledby="tabBtnNodes">
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="nodes.title">Tailscale Exit Nodes</h1>
+            <p class="page-sub" data-i18n-html="nodes.sub">
+              Mỗi cấu hình chạy một tiến trình <code>tailscaled</code> độc lập, mở cổng HTTP proxy nội bộ cho bot sử dụng.
+            </p>
+          </div>
+          <div class="page-actions">
+            <button type="button" class="btn" id="discoverExitNodesBtn">
+              <i class="ph ph-radar" aria-hidden="true"></i>
+              <span data-i18n="nodes.discover">Quét Tailnet</span>
+            </button>
+            <button type="button" class="btn" id="refreshAllBtn">
+              <i class="ph ph-arrow-clockwise" aria-hidden="true"></i>
+              <span data-i18n="nodes.refresh">Làm mới</span>
+            </button>
+            <button type="button" class="btn btn-primary" id="openNodeFormBtn">
+              <i class="ph ph-plus" aria-hidden="true"></i>
+              <span data-i18n="nodes.add">Thêm Exit Node</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="stat-strip" id="nodeStatsStrip">
+          <div class="stat-cell">
+            <span class="stat-label" data-i18n="nodes.stat.total">Tổng cấu hình</span>
+            <strong class="stat-value" id="statTotalNodes">0</strong>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label" data-i18n="nodes.stat.running">Đang hoạt động</span>
+            <strong class="stat-value tone-positive" id="statRunningNodes">0</strong>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label" data-i18n="nodes.stat.issues">Chờ đăng nhập / Lỗi</span>
+            <strong class="stat-value tone-amber" id="statIssueNodes">0</strong>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label" data-i18n="nodes.stat.bot">Trạng thái Bot</span>
+            <strong class="stat-value" id="statBotState">—</strong>
+          </div>
+        </div>
+
+        <section class="inline-editor" id="nodeEditorPanel" hidden>
+          <div class="section-head">
+            <h2 id="nodeFormTitle" data-i18n="nodes.form.addTitle">Thêm Exit Node mới</h2>
+            <button type="button" class="btn btn-icon btn-sm" id="closeNodeFormBtn" data-i18n-aria-label="common.closeForm" aria-label="Đóng biểu mẫu">
+              <i class="ph ph-x" aria-hidden="true"></i>
+            </button>
+          </div>
+
+          <div class="discovered-strip" id="discoveredStrip" hidden>
+            <div class="discovered-head">
+              <span data-i18n="nodes.form.discoveredHead">Exit Nodes phát hiện trên Tailnet — bấm để chọn nhanh:</span>
+            </div>
+            <div class="discovered-chips" id="discoveredChips"></div>
+          </div>
+
+          <form id="nodeForm" class="form-grid" novalidate>
+            <input type="hidden" id="nodeEditId" value="" />
+
+            <label class="field">
+              <span><span data-i18n="nodes.form.name">Tên gợi nhớ</span> <em>*</em></span>
+              <input
+                type="text"
+                id="nodeName"
+                maxlength="80"
+                data-i18n-placeholder="nodes.form.namePh"
+                placeholder="Ví dụ: Máy nhà Hà Nội"
+                required
+              />
+            </label>
+
+            <label class="field">
+              <span data-i18n="nodes.form.exitIp">Exit Node IP / Hostname</span>
+              <input
+                type="text"
+                id="nodeExitIp"
+                maxlength="120"
+                class="mono"
+                data-i18n-placeholder="nodes.form.exitIpPh"
+                placeholder="100.x.y.z (để trống nếu muốn join trước)"
+              />
+            </label>
+
+            <label class="field">
+              <span data-i18n="nodes.form.port">Cổng HTTP Proxy</span>
+              <input
+                type="number"
+                id="nodePort"
+                min="1024"
+                max="65535"
+                class="mono"
+                data-i18n-placeholder="nodes.form.portPh"
+                placeholder="Tự động cấp (10551...)"
+              />
+            </label>
+
+            <label class="field">
+              <span data-i18n="nodes.form.hostname">Tên thiết bị trên Tailscale</span>
+              <input
+                type="text"
+                id="nodeHostname"
+                maxlength="48"
+                class="mono"
+                data-i18n-placeholder="nodes.form.hostnamePh"
+                placeholder="rewards-px-10551"
+              />
+            </label>
+
+            <label class="field field-wide">
+              <span data-i18n="nodes.form.authKey">TS_AUTHKEY riêng (tùy chọn — để trống sẽ dùng key chung trong Cài đặt)</span>
+              <input
+                type="password"
+                id="nodeAuthKey"
+                autocomplete="off"
+                class="mono"
+                placeholder="tskey-auth-..."
+              />
+            </label>
+
+            <label class="field field-wide">
+              <span data-i18n="nodes.form.notes">Ghi chú</span>
+              <input
+                type="text"
+                id="nodeNotes"
+                maxlength="240"
+                data-i18n-placeholder="nodes.form.notesPh"
+                placeholder="Ví dụ: Mạng VNPT, dùng cho nhóm account 4–6"
+              />
+            </label>
+
+            <div class="form-footer field-wide">
+              <label class="checkbox-field">
+                <input type="checkbox" id="nodeEnabled" checked />
+                <span data-i18n="nodes.form.enabled">Bật proxy ngay sau khi lưu</span>
+              </label>
+              <div class="form-buttons">
+                <button type="button" class="btn" id="cancelNodeFormBtn" data-i18n="common.cancel">Hủy</button>
+                <button type="submit" class="btn btn-primary" id="submitNodeBtn">
+                  <i class="ph ph-check" aria-hidden="true"></i>
+                  <span data-i18n="nodes.form.save">Lưu Exit Node</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <section class="surface-block">
+          <div class="table-wrap" id="nodesTableWrap">
+            <div class="skeleton-list" aria-busy="true">
+              <div class="skeleton-row"></div>
+              <div class="skeleton-row"></div>
+              <div class="skeleton-row"></div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- TAB 2: ACCOUNTS .ENV CONFIGURATOR -->
+      <section class="tab-view" id="viewAccounts" role="tabpanel" aria-labelledby="tabBtnAccounts" hidden>
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="acc.title">Cấu hình Tài khoản (.env)</h1>
+            <p class="page-sub" data-i18n-html="acc.sub">
+              Tạo nhanh block <code>ACCOUNT_N_*</code> để copy hoặc lưu thẳng vào <code>.env</code> của bot. Bạn có thể lưu nhiều tài khoản trước rồi bấm <strong>Restart Bot</strong> một lần ở góc trên.
+            </p>
+          </div>
+          <div class="page-actions">
+            <button type="button" class="btn" id="resetAccountFormBtn">
+              <i class="ph ph-plus" aria-hidden="true"></i>
+              <span data-i18n="acc.newSlotBtn">Tạo slot mới</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="split-layout">
+          <section class="surface-block editor-col">
+            <div class="section-head">
+              <h2 id="accFormHeading">Thêm tài khoản mới</h2>
+              <span class="slot-badge mono" id="accSlotBadge">ACCOUNT_1</span>
+            </div>
+
+            <form id="accountForm" class="form-stack" novalidate>
+              <div class="form-row-2">
+                <label class="field">
+                  <span><span data-i18n="acc.form.slot">Số thứ tự slot (N)</span> <em>*</em></span>
+                  <input type="number" id="accIndex" min="1" max="999" class="mono" required />
+                </label>
+
+                <label class="field">
+                  <span><span data-i18n="acc.form.email">Email tài khoản</span> <em>*</em></span>
+                  <input
+                    type="email"
+                    id="accEmail"
+                    autocomplete="off"
+                    placeholder="user@example.com"
+                    required
+                  />
+                </label>
+              </div>
+
+              <div class="form-row-2">
+                <label class="field">
+                  <span><span data-i18n="acc.form.password">Mật khẩu</span> <small class="muted" id="accPassHint">(bắt buộc khi tạo mới)</small></span>
+                  <div class="input-with-btn">
+                    <input
+                      type="password"
+                      id="accPassword"
+                      autocomplete="new-password"
+                      data-i18n-placeholder="acc.form.passPh"
+                      placeholder="Nhập mật khẩu tài khoản"
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-icon btn-sm"
+                      id="toggleAccPasswordBtn"
+                      data-i18n-aria-label="acc.form.togglePass"
+                      aria-label="Hiện hoặc ẩn mật khẩu"
+                    >
+                      <i class="ph ph-eye" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                </label>
+
+                <label class="field">
+                  <span><span data-i18n="acc.form.totp">TOTP Secret</span> <small class="muted" data-i18n="acc.form.optional">(tùy chọn)</small></span>
+                  <input
+                    type="text"
+                    id="accTotpSecret"
+                    autocomplete="off"
+                    class="mono"
+                    data-i18n-placeholder="acc.form.totpPh"
+                    placeholder="Base32 hoặc otpauth://..."
+                  />
+                </label>
+              </div>
+
+              <fieldset class="mode-fieldset">
+                <legend data-i18n="acc.form.proxyLegend">Cấu hình Proxy</legend>
+                <div class="mode-options" role="radiogroup">
+                  <label class="mode-option">
+                    <input type="radio" name="proxyMode" value="managed" checked />
+                    <span data-i18n="acc.form.modeManaged">Chọn Exit Node đã tạo</span>
+                  </label>
+                  <label class="mode-option">
+                    <input type="radio" name="proxyMode" value="custom" />
+                    <span data-i18n="acc.form.modeCustom">Nhập IP / Port ngoài</span>
+                  </label>
+                  <label class="mode-option">
+                    <input type="radio" name="proxyMode" value="none" />
+                    <span data-i18n="acc.form.modeNone">Không dùng proxy</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div id="proxyManagedBox">
+                <label class="field">
+                  <span data-i18n="acc.form.selectNode">Chọn Exit Node proxy</span>
+                  <select id="accManagedNodeSelect"></select>
+                </label>
+              </div>
+
+              <div id="proxyCustomBox" hidden>
+                <div class="form-row-2">
+                  <label class="field">
+                    <span data-i18n="acc.form.proxyUrl">PROXY_URL</span>
+                    <input
+                      type="text"
+                      id="accProxyUrl"
+                      class="mono"
+                      placeholder="http://100.x.y.z"
+                    />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="acc.form.proxyPort">PROXY_PORT</span>
+                    <input
+                      type="number"
+                      id="accProxyPort"
+                      min="1"
+                      max="65535"
+                      class="mono"
+                      placeholder="8080"
+                    />
+                  </label>
+                </div>
+                <div class="form-row-2">
+                  <label class="field">
+                    <span><span data-i18n="acc.form.proxyUser">Proxy Username</span> <small class="muted" data-i18n="acc.form.ifAny">(nếu có)</small></span>
+                    <input type="text" id="accProxyUser" autocomplete="off" />
+                  </label>
+                  <label class="field">
+                    <span><span data-i18n="acc.form.proxyPass">Proxy Password</span> <small class="muted" data-i18n="acc.form.ifAny">(nếu có)</small></span>
+                    <input type="password" id="accProxyPass" autocomplete="new-password" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="snippet-box">
+                <div class="snippet-head">
+                  <span data-i18n-html="acc.form.previewHead">Xem trước cấu hình <code>.env</code></span>
+                  <button type="button" class="btn btn-sm" id="copySnippetBtn">
+                    <i class="ph ph-copy" aria-hidden="true"></i>
+                    <span data-i18n="acc.form.copySnippet">Copy cấu hình</span>
+                  </button>
+                </div>
+                <pre class="snippet-code mono" id="envSnippetPreview"></pre>
+              </div>
+
+              <div class="form-buttons-spread">
+                <button type="button" class="btn" id="clearAccBtn" data-i18n="acc.form.clearForm">Xóa trắng form</button>
+                <button type="submit" class="btn btn-primary" id="saveAccountEnvBtn">
+                  <i class="ph ph-floppy-disk" aria-hidden="true"></i>
+                  <span data-i18n="acc.form.saveEnv">Lưu vào .env</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section class="surface-block list-col">
+            <div class="section-head">
+              <h2 data-i18n="acc.list.heading">Tài khoản hiện có trong .env</h2>
+              <span class="muted mono" id="accountsTotalLabel">0 tài khoản</span>
+            </div>
+            <div class="table-wrap" id="accountsTableWrap">
+              <div class="skeleton-list" aria-busy="true">
+                <div class="skeleton-row"></div>
+                <div class="skeleton-row"></div>
+                <div class="skeleton-row"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB 3: TAILSCALE AUTH KEY SETTINGS -->
+      <section class="tab-view" id="viewSettings" role="tabpanel" aria-labelledby="tabBtnSettings" hidden>
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="set.title">Cài đặt Tailscale Auth Key</h1>
+            <p class="page-sub" data-i18n-html="set.sub">
+              Cấu hình <code>TS_AUTHKEY</code> dùng chung để mọi Exit Node proxy mới tự động kết nối vào Tailnet của bạn.
+            </p>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <section class="surface-block">
+            <div class="section-head">
+              <h2 data-i18n="set.cardTitle">Khóa mặc định (TS_AUTHKEY)</h2>
+              <span class="status-pill" id="authKeyStatusPill">Chưa thiết lập</span>
+            </div>
+
+            <form id="settingsForm" class="form-stack" novalidate>
+              <div class="kv-inline">
+                <span class="muted" data-i18n="set.currentKey">Khóa hiện tại</span>
+                <code class="mono" id="authKeyMasked">—</code>
+              </div>
+
+              <label class="field">
+                <span data-i18n="set.inputLabel">Nhập TS_AUTHKEY mới</span>
+                <input
+                  type="password"
+                  id="defaultAuthKeyInput"
+                  autocomplete="off"
+                  class="mono"
+                  placeholder="tskey-auth-kXXXXXXXXX-YYYYYYYYYYYY"
+                />
+              </label>
+
+              <div class="form-buttons-spread">
+                <button type="button" class="btn btn-danger" id="clearAuthKeyBtn">
+                  <i class="ph ph-trash" aria-hidden="true"></i>
+                  <span data-i18n="set.clearBtn">Xóa khóa đã lưu</span>
+                </button>
+                <button type="submit" class="btn btn-primary" id="saveAuthKeyBtn">
+                  <i class="ph ph-check" aria-hidden="true"></i>
+                  <span data-i18n="set.saveBtn">Lưu TS_AUTHKEY</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section class="surface-block guide-block">
+            <div class="section-head">
+              <h2 data-i18n="set.guideTitle">TS_AUTHKEY là gì &amp; cách lấy?</h2>
+            </div>
+            <div class="prose">
+              <p data-i18n-html="set.guideIntro">
+                <strong>TS_AUTHKEY</strong> (Tailscale Auth Key) là chuỗi khóa xác thực bắt đầu bằng
+                <code>tskey-auth-...</code> cho phép các proxy node chạy trong Docker tự động gia nhập mạng Tailscale của bạn mà không cần xác nhận thủ công từng lần.
+              </p>
+              <ol class="steps-list">
+                <li>
+                  <span data-i18n="set.guideStep1">Mở trang quản trị khóa của Tailscale:</span>
+                  <a
+                    href="https://login.tailscale.com/admin/settings/keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-link"
+                  >
+                    login.tailscale.com/admin/settings/keys
+                    <i class="ph ph-arrow-square-out" aria-hidden="true"></i>
+                  </a>
+                </li>
+                <li data-i18n-html="set.guideStep2">Bấm <strong>Generate auth key</strong>.</li>
+                <li data-i18n-html="set.guideStep3">
+                  Bật tùy chọn <strong>Reusable</strong> (để 1 khóa dùng chung cho nhiều Exit Node proxy) và chọn thời hạn phù hợp (tối đa 90 ngày; sau khi node đã đăng nhập sẽ không cần key lại nữa).
+                </li>
+                <li data-i18n-html="set.guideStep4">Copy chuỗi <code>tskey-auth-...</code> và dán vào ô bên trái.</li>
+              </ol>
+              <p class="muted" data-i18n-html="set.guideAlt">
+                <strong>Không muốn dùng Auth Key?</strong> Bạn vẫn có thể để trống mục này — khi thêm Exit Node mới, hệ thống sẽ tự tạo link đăng nhập Tailscale ngay trên bảng để bạn bấm duyệt trực tiếp trên trình duyệt.
+              </p>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="true"></div>
+
+    <script src="/i18n.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

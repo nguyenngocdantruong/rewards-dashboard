@@ -1,0 +1,11 @@
+# Optional overlay for a worker pool colocated with ts-proxy-manager.
+services:
+  dashboard:
+    networks: [default, proxy-stack]
+    environment:
+      PROXY_INVENTORY_URL: http://ts-proxy-manager:8895
+      PROXY_INVENTORY_TOKEN: ${PROXY_INVENTORY_TOKEN:?Set the same inventory token on both services}
+networks:
+  proxy-stack:
+    external: true
+    name: rewards-dashboard-stack

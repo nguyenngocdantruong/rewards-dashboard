@@ -275,6 +275,7 @@ class EnvCredentialsStore {
       const payload = {
         index: entry.index,
         email: entry.email,
+        secret: extractTotpSecret(entry.totpSecret),
         ...totp,
       };
       byIndex[entry.index] = payload;

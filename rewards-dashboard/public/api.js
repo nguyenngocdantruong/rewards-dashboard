@@ -35,6 +35,9 @@ async function call(method, path, body) {
 }
 
 export const api = {
+  pool: () => call("GET", "/api/pool"),
+  changeAccount: data => call("POST","/api/pool/accounts",data),
+  cancelJob: id => call("POST","/api/pool/cancel",{id}),
   summary: () => call("GET", "/api/summary"),
   // Per-account, per-Rewards-day activity tables (server: lib/activityModel.js).
   activityDays: (days = 14) => call("GET", `/api/activity-days?days=${days}`),

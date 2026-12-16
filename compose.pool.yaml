@@ -1,0 +1,35 @@
+# Standalone alternative for a future cutover. Do not combine with the existing bot stack.
+name: rewards-worker-pool
+services:
+  dashboard:
+    build: ./rewards-dashboard
+    image: rewards-dashboard:pool
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${POOL_PORT:-8890}:8890"
+    environment:
+      WORKER_POOL: "1"
+      MANAGED_TOKEN: ${MANAGED_TOKEN:-}
+      CENTRAL_URL: ${CENTRAL_URL:-}
+      PROXY_INVENTORY_URL: ${PROXY_INVENTORY_URL:-}
+      PROXY_INVENTORY_TOKEN: ${PROXY_INVENTORY_TOKEN:-}
+      AUTHENTIK_ONLY: ${AUTHENTIK_ONLY:-0}
+      POOL_SLOTS: ${POOL_SLOTS:-2}
+      POOL_SOCKET: /run/rewards/runner.sock
+      POOL_KEY: ${POOL_KEY:?Missing encryption key}
+      POOL_CONFIG_FILE: /bootstrap/config.json
+      BOT_ENV_FILE: /bootstrap/accounts.env
+      DASHBOARD_USERNAME: ${POOL_USERNAME:?Missing cluster username}
+      DASHBOARD_PASSWORD: ${POOL_PASSWORD:?Missing cluster password}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    volumes:
+      - ${POOL_DASHBOARD_DATA:-pool-data}:/data
+      - ${POOL_HOST_DATA:?Missing worker directory}/ipc:/run/rewards:ro
+      - ${POOL_CONFIG_FILE:?Missing bot config}:/bootstrap/config.json:ro
+      - ${POOL_IMPORT_FILE:-/dev/null}:/bootstrap/accounts.env:ro
+    security_opt:
+      - no-new-privileges:true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+volumes:
+  pool-data:

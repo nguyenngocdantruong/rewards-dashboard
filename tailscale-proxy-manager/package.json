@@ -1,0 +1,14 @@
+{
+  "name": "tailscale-proxy-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-exit-node Tailscale HTTP proxy manager and .env account configurator",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

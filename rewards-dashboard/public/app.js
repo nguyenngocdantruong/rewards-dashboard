@@ -387,6 +387,7 @@ function renderControlStrip() {
   );
 
   els.btnStart.disabled = !usable || running;
+  els.btnStop.hidden = els.btnRestart.hidden = els.btnMore.hidden = !!s?.workerPool;
   els.btnStop.disabled = !usable || !running;
   els.btnRestart.disabled = !usable;
   els.btnForceStop.disabled = !usable || !running;

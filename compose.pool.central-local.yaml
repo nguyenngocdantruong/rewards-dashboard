@@ -1,0 +1,10 @@
+# Same Docker host only. Keep bot workers off the Central network.
+services:
+  dashboard:
+    networks: [default, central-local]
+    environment:
+      CENTRAL_URL: http://reward-dashboard-back:8084
+networks:
+  central-local:
+    external: true
+    name: reward-dashboard-back_default

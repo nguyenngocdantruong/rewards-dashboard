@@ -2,6 +2,13 @@
 
 A companion dashboard for [microsoft-rewards-script](https://github.com/thenetsky/microsoft-rewards-script), driven entirely over HTTP by the bot's [Control API](https://github.com/thenetsky/microsoft-rewards-script/tree/v4/scripts/api) (`API_MODE=true`). It shows account status, point totals, and trends at `http://<host-ip>:8890`, and can start/stop/schedule runs and edit the bot's config.
 
+For multi-user runs with a dashboard-managed account roster, see the [opt-in worker pool](docs/worker-pool.md). The existing stack keeps its single-bot behavior.
+[Hướng dẫn chuyển dữ liệu và vận hành Worker Pool trên máy này](docs/migrate-worker-pool.vi.md)
+
+[Multi-user Central, quyền Authentik, điều phối và chuyển 9 tài khoản](docs/managed-central.vi.md)
+
+[Cập nhật cluster Ubuntu, Windows, Docker legacy và worker pool](docs/update-clusters.vi.md)
+
 ## Screenshots
 
 | Desktop | Mobile |
@@ -71,7 +78,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-The compose file binds the app to `127.0.0.1:18084` on the host and persists received snapshots in a named Docker volume. Set up the Cloudflare Tunnel (or another HTTPS reverse proxy) to forward the hostname to `http://127.0.0.1:18084`. The web dashboard opens a dedicated sign-in page using `DASHBOARD_USERNAME` and `DASHBOARD_PASSWORD`; successful login creates an HttpOnly, Secure, SameSite session cookie that expires after 12 hours, so access the web UI over HTTPS. Cluster POSTs use `AGGREGATOR_API_TOKEN` as a Bearer token.
+The compose file binds the app to `127.0.0.1:18084` on the host and persists received snapshots in a named Docker volume. Set up the Cloudflare Tunnel (or another HTTPS reverse proxy) to forward the hostname to `http://127.0.0.1:18084`. Place the service behind Authentik forward auth. Strip client-supplied identity headers at the edge and forward verified username, UID and groups. Only admin users can access the legacy dashboard. Other users land on the managed workspace after approval. Cluster POSTs use `AGGREGATOR_API_TOKEN` as a Bearer token.
 
 ### REST API
 
@@ -82,7 +89,8 @@ The receiver offers:
 | `POST` | `/api/test` | Validate connectivity and the Bearer token before saving a cluster configuration. |
 | `POST` | `/api/ingest` | Receive and replace the latest snapshot for a `clusterName`. Requires the Bearer token. |
 | `POST` | `/api/ping` | Refresh cluster presence without uploading or replacing snapshot data. Requires the Bearer token and a registered `clusterId`. |
-| `POST` | `/api/login` | Validate dashboard username/password and start a browser session. |
+| `GET`, `POST` | `/api/managed` | User workspace and admin controls. Requires Authentik. |
+| `POST` | `/api/agent` | Managed worker communication. Requires a cluster-specific token. |
 | `POST` | `/api/logout` | End the current browser session. |
 | `GET` | `/api/session` | Return the current browser session status. |
 | `GET` | `/api/dashboard` | Read combined cluster/account data, online state, daily gains, account status counts, and point history. Requires a browser session. |
@@ -93,9 +101,9 @@ The receiver offers:
 | `DELETE` | `/api/clusters/{id}` | Delete a cluster and revoke its sender ID. Requires a browser session. |
 | `GET` | `/api/health` | Container health check. |
 
-The central dashboard and its REST receiver store account emails and activity details. Keep the API token private, use HTTPS when sending over the public internet, and set dashboard login credentials before exposing the web UI.
+The central dashboard and its REST receiver store account emails and activity details. Keep tokens private and use HTTPS. Keep the origin accessible only to the trusted reverse proxy.
 
-The central sign-in page rate-limits failed attempts and redirects unauthenticated browser visits to `/login`. A container restart clears active sessions; sign in again with the same credentials from `.env`.
+Central rejects local password login. Managed clusters use the same SSO requirement. Legacy deployments retain their existing cluster authentication.
 
 Rewards Central considers a cluster online when it has received a heartbeat or snapshot in the last 30 minutes. New dashboards send heartbeats every 15 minutes; legacy dashboards remain compatible because every accepted `/api/ingest` snapshot also refreshes presence. Clusters go offline when neither signal arrives for 30 minutes. Central also shows today's and yesterday's Rewards-day gains and a combined point-balance chart for 7 or 30 days. It summarizes account outcomes and supports email search, status filtering, sorting by points or last run, a 15-second page refresh toggle, error-detail tooltips, and expand/collapse all clusters. Daily gains and history use the activity summaries sent with full snapshots.
 

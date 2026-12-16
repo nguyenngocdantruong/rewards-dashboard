@@ -48,6 +48,33 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  ts-proxy-manager:
+    image: ts-proxy-manager:local
+    build:
+      context: ./tailscale-proxy-manager
+    container_name: ts-proxy-manager
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROXY_MANAGER_PORT:-8895}:8895"
+    environment:
+      PORT: "8895"
+      DATA_DIR: /data
+      PROXY_HOST: ts-proxy-manager
+      PROXY_INVENTORY_TOKEN: ${PROXY_INVENTORY_TOKEN:-}
+      BOT_RESTART_HELPER_SOCKET: /run/bot-helper/restart.sock
+      BOT_RESTART_HELPER_TOKEN: ${BOT_RESTART_HELPER_TOKEN:-}
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      AUTHENTIK_ENFORCE_ADMIN: "true"
+      AUTHENTIK_ADMIN_GROUP: "authentik Admins"
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    volumes:
+      - ts-proxy-manager-data:/data
+      - ./.bot-helper:/run/bot-helper
+    networks:
+      - rewards-stack
+    security_opt:
+      - no-new-privileges:true
+
 networks:
   rewards-stack:
     name: rewards-dashboard-stack
@@ -56,3 +83,5 @@ networks:
 volumes:
   rewards-dashboard-data:
     name: rewards-dashboard-cluster-data
+  ts-proxy-manager-data:
+    name: rewards-ts-proxy-manager-data

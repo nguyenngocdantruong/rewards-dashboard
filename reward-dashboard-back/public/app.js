@@ -60,7 +60,6 @@
   let dashboard = null;
   let dashboardError = '';
   let sessionInfo = null;
-  let usersList = [];
   let revealIngestToken = false;
   let lastUpdatedAt = null;
   let dashboardLoading = false;
@@ -215,6 +214,290 @@
   let shareTargetUserId = '';
   let shareAllAccounts = false;
   let shareSelectedEmails = new Set();
+  let shareRunAll = false;
+  let shareRunnableEmails = new Set();
+
+  // Remote run & SSE state
+  const logOptions = new Set();
+  const logSessions = new Map();
+
+  class RunLogs extends HTMLElement {
+    connectedCallback() {
+      this.render();
+      const s = logSessions.get(this.dataset.job);
+      if (s?.progress && s.status==='live') queueMicrotask(()=>updateJobRows(s));
+    }
+    updateProgress(session) {
+      const el = $('.job-progress',this);
+      if (!el) return;
+      const p = session.progress;
+      const stale = session.status === 'interrupted' ||
+        (session.status === 'live' && Date.now()-session.received > 3500);
+      const phase = stale ? 'interrupted' : p.phase;
+      const seconds = Math.max(0, Math.floor(p.elapsed));
+      const duration = [Math.floor(seconds / 3600),Math.floor(seconds/60)%60,seconds%60]
+        .map(v=>String(v).padStart(2,'0')).join(':');
+      el.className = 'job-progress ' + (['failed','interrupted'].includes(phase) ? 'tone-red' : 'tone-green');
+      el.textContent = [t('logs.'+phase), duration, session.progress.completed+'/'+session.targets.length,
+        fmtNumber(p.gained,0)+' '+t('accounts.table.points')].join(' · ');
+    }
+    render() {
+      const session = logSessions.get(this.dataset.job);
+      if (!session) return this.replaceChildren();
+      const progress = session.progress ? `<div class="job-line">
+        <strong>${esc(maskEmail(session.targets[0]))}${session.targets.length>1 ? ' +'+(session.targets.length-1) : ''}</strong>
+        <span class="job-progress"></span>
+        ${session.status==='live' && !['cleanup','cancelled'].includes(session.progress.phase)
+          ? `<button type="button" class="button button-small" data-stop-job ${session.stopping?'disabled':''}>${esc(t(session.stopping?'logs.stopping':'logs.stop'))}</button>` : ''}
+      </div>` : '';
+      this.onclick = async event=>{
+        const button = event.target.closest('[data-stop-job]');
+        if (!button || !confirm(t('logs.confirmStop'))) return;
+        button.disabled = true;
+        try {
+          await api('/api/commands/'+encodeURIComponent(session.id)+'/cancel',{method:'POST'});
+          session.stopping = true;
+          button.textContent = t('logs.stopping');
+        } catch(e) { showNotice(e.message,'error'); button.disabled = false; }
+      };
+      if (session.showLogs === false) {
+        this.innerHTML = progress;
+        this.updateProgress(session);
+        return;
+      }
+      this.innerHTML = progress + `<div class="log-controls">
+        <strong>${esc(t('logs.title'))}</strong>
+        <span ${session.progress ? 'hidden' : ''} role="status" class="${session.status === 'live' ? 'tone-green' : 'tone-muted'}">${esc(t('logs.' + session.status))}</span>
+        <select aria-label="${esc(t('logs.all'))}"><option value="">${esc(t('logs.all'))}</option></select>
+        <label><input type="checkbox" ${session.follow ? 'checked' : ''}> ${esc(t('logs.follow'))}</label>
+        <button type="button" class="button button-small">${esc(t('logs.clear'))}</button>
+      </div><div class="log-lines" tabindex="0" aria-label="${esc(t('logs.title'))}"></div>`;
+      $('select', this).onchange = e => {
+        session.email = e.target.value;
+        this.draw(session);
+      };
+      $('input', this).onchange = e => {
+        session.follow = e.target.checked;
+        if (session.follow) this.scrollEnd();
+      };
+      $('button', this).onclick = () => {
+        session.rows = [];
+        this.draw(session);
+      };
+      this.draw(session);
+      this.updateProgress(session);
+    }
+    scrollEnd() {
+      const box = $('.log-lines', this);
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+    draw(session, batch) {
+      const select = $('select', this);
+      const box = $('.log-lines', this);
+      const emails = new Set(Array.from(select.options, o => o.value));
+      if (session.email && !emails.has(session.email)) {
+        select.add(new Option(maskEmail(session.email), session.email, true, true));
+        emails.add(session.email);
+      }
+      if (!batch || !box.children.length) box.replaceChildren();
+      const rows = batch || session.rows;
+      const html = [];
+      for (const row of rows) {
+        if (!emails.has(row.email)) {
+          select.add(new Option(maskEmail(row.email), row.email));
+          emails.add(row.email);
+        }
+        if (session.email && session.email !== row.email) continue;
+        html.push(`<div data-level="${esc(row.level)}"><time>${new Date(row.time).toTimeString().slice(0,8)}</time><b>${esc(row.level.toUpperCase())}</b><span>${esc(maskEmail(row.email))}</span><samp>${esc(row.message)}</samp></div>`);
+      }
+      box.insertAdjacentHTML('beforeend', html.join(''));
+      while (box.childElementCount > 1000) box.firstElementChild.remove();
+      if (!box.children.length) box.textContent = t(session.status === 'live' ? 'logs.wait' : 'logs.empty');
+      if (session.follow) this.scrollEnd();
+    }
+  }
+  customElements.define('run-logs', RunLogs);
+
+  function panels(clusterId) {
+    return [...logSessions.values()].filter(s=>s.clusterId===clusterId)
+      .map(s=>`<run-logs data-job="${esc(s.id)}"></run-logs>`).join('');
+  }
+
+  const observedAccounts = new Map();
+  function paintJobRow(cell,shown,active) {
+    const badge = $('.status',cell);
+    badge.textContent = t('logs.'+shown);
+    badge.className = 'status '+(shown==='ended' ? 'success' : ['failed','interrupted'].includes(shown)?'error':'running');
+    cell.closest('tr').querySelectorAll('.central-run-cell input,.central-run-cell button').forEach(control=>{
+      control.disabled = active || control.dataset.offline==='1';
+    });
+  }
+  function paintObservers() {
+    if (!observedAccounts.size) return;
+    document.querySelectorAll('[data-pool-account]').forEach(cell=>{
+      const key = accountCredKey(cell.dataset.poolCluster,cell.dataset.poolAccount);
+      const record = observedAccounts.get(key);
+      if (!record) return;
+      const stale = Date.now()-record.time>3500;
+      paintJobRow(cell,stale?'interrupted':record.state,record.active && !stale);
+      if (!record.active || stale) observedAccounts.delete(key);
+    });
+  }
+  function updateJobRows(session) {
+    const stale = session.status==='interrupted' || (session.status==='live' && Date.now()-session.received>3500);
+    const phase = stale ? 'interrupted' : session.progress.phase;
+    document.querySelectorAll('[data-pool-account]').forEach(cell=>{
+      if (cell.dataset.poolCluster!==session.clusterId || !session.targets.includes(cell.dataset.poolAccount)) return;
+      const email = cell.dataset.poolAccount;
+      const state = session.progress.states?.[email];
+      const active = session.status==='live' && !stale;
+      const shown = state && state!=='running' ? state : active && phase==='running' && !state ? 'queued' : phase;
+      observedAccounts.delete(accountCredKey(session.clusterId,email));
+      paintJobRow(cell,shown,active);
+    });
+  }
+  function receiveLogs(packet) {
+    const { clusterId, id, status, rows, reset } = packet;
+    const previous = logSessions.get(id);
+    if (status === 'expired') {
+      logSessions.delete(id);
+      document.querySelectorAll('run-logs').forEach(el=>{ if (el.dataset.job===id) el.remove(); });
+      return;
+    }
+    const session = previous || {id,clusterId,rows:[],email:'',follow:true};
+    if (reset) session.rows = [];
+    session.rows.push(...rows);
+    if (session.rows.length>1000) session.rows.splice(0,session.rows.length-1000);
+    const append = previous && !reset && session.status===status && session.progress?.phase===packet.progress?.phase;
+    Object.assign(session,{status,progress:packet.progress,targets:packet.targets,showLogs:packet.showLogs,received:Date.now()});
+    logSessions.set(id,session);
+    if (session.progress) updateJobRows(session);
+    document.querySelectorAll('[data-job-list]').forEach(host=>{
+      if (host.dataset.jobList!==clusterId) return;
+      const el = [...host.children].find(o=>o.dataset.job===id);
+      if (!el) {
+        const panel = document.createElement('run-logs');
+        panel.dataset.job = id;
+        host.append(panel);
+      } else if (!append) el.render();
+      else {
+        if (rows.length && session.showLogs!==false) el.draw(session,rows);
+        el.updateProgress(session);
+      }
+    });
+  }
+  setInterval(()=>{
+    paintObservers();
+    document.querySelectorAll('run-logs').forEach(el=>{
+      const s = logSessions.get(el.dataset.job);
+      if (s?.progress && s.status==='live' && Date.now()-s.received>3500) {
+        el.updateProgress(s);
+        updateJobRows(s);
+      }
+    });
+  },1000);
+
+  const selectedRunByCluster = new Map(); // clusterId -> Set<emailLower>
+  const sendingRunClusters = new Set();
+  const pendingOwnCommands = new Set();
+  let centralEventSource = null;
+  let sseRefreshTimer = null;
+
+  function getSelectedRunSet(clusterId) {
+    let set = selectedRunByCluster.get(clusterId);
+    if (!set) {
+      set = new Set();
+      selectedRunByCluster.set(clusterId, set);
+    }
+    return set;
+  }
+
+  async function sendClusterRunCommand(clusterId, { mode, emails = [], clusterName = '' }) {
+    if (sendingRunClusters.has(clusterId)) return;
+    sendingRunClusters.add(clusterId);
+    if (activeRoute === 'accounts') {
+      const updated = renderAccountDirectoryHtml();
+      const host = $('#accountsView');
+      if (host && $('#accDirectory', host)) {
+        $('#accDirectory', host).innerHTML = typeof updated === 'string' ? updated : updated.body;
+      }
+    }
+    try {
+      const res = await api(`/api/clusters/${encodeURIComponent(clusterId)}/commands`, {
+        method: 'POST',
+        body: JSON.stringify({ mode, emails, streamLogs: logOptions.has(clusterId) }),
+      });
+      if (res?.command?.id) pendingOwnCommands.add(res.command.id);
+      if (mode === 'selected') getSelectedRunSet(clusterId).clear();
+      showNotice(t('accounts.run.queued', { cluster: clusterName || clusterId }));
+      await loadDashboard();
+    } catch (err) {
+      showNotice(err.message || 'Error', 'error');
+    } finally {
+      sendingRunClusters.delete(clusterId);
+      if (activeRoute === 'accounts') {
+        const updated = renderAccountDirectoryHtml();
+        const host = $('#accountsView');
+        if (host && $('#accDirectory', host)) {
+          $('#accDirectory', host).innerHTML = typeof updated === 'string' ? updated : updated.body;
+        }
+      }
+    }
+  }
+
+  function scheduleSseDashboardRefresh() {
+    if (sseRefreshTimer) clearTimeout(sseRefreshTimer);
+    sseRefreshTimer = setTimeout(() => {
+      sseRefreshTimer = null;
+      if (rdmEditorOpen) return;
+      loadDashboard();
+    }, 250);
+  }
+
+  function connectCentralEvents() {
+    if (centralEventSource || typeof EventSource === 'undefined') return;
+    try {
+      const es = new EventSource('/api/events');
+      centralEventSource = es;
+      es.addEventListener('ready', () => {
+        // Rebuild from the server's current, permission-checked replay on reconnect.
+        logSessions.clear();
+        observedAccounts.clear();
+        document.querySelectorAll('run-logs').forEach(el => el.remove());
+      });
+      es.addEventListener('account-progress',e=>{
+        const {clusterId,states,active} = JSON.parse(e.data);
+        for (const [email,state] of Object.entries(states)) {
+          observedAccounts.set(accountCredKey(clusterId,email),{state,active,time:Date.now()});
+        }
+        paintObservers();
+      });
+      es.addEventListener('run-logs', e => receiveLogs(JSON.parse(e.data)));
+      es.addEventListener('update', e => {
+        let info = null;
+        try { info = JSON.parse(e.data || '{}'); } catch {}
+        if (info?.reason === 'command-ack' && info.commandId && pendingOwnCommands.has(info.commandId)) {
+          pendingOwnCommands.delete(info.commandId);
+          if (info.status === 'succeeded' && !info.workerPool) showNotice(t('accounts.run.started'));
+          else if (info.status === 'busy') showNotice(t('accounts.run.busyRejected'), 'error');
+          else if (info.status === 'failed') showNotice('Remote run failed on cluster.', 'error');
+        }
+        scheduleSseDashboardRefresh();
+      });
+      es.onerror = () => {
+        for (const session of logSessions.values()) {
+          if (session.status === 'live') session.status = 'interrupted';
+        }
+        document.querySelectorAll('run-logs').forEach(el => el.render());
+        if (es.readyState === EventSource.CLOSED) {
+          centralEventSource = null;
+          setTimeout(connectCentralEvents, 5000);
+        }
+      };
+    } catch {
+      centralEventSource = null;
+    }
+  }
 
   // Rewards Calendar state (month/year & selected day key YYYY-MM-DD)
   const initNow = new Date();
@@ -1099,12 +1382,22 @@
       const gains = accs.reduce((s, a) => s + (Number(a.lastGained) || 0), 0);
       const seen = cluster.lastSeenMinutes == null ? t('accounts.awaitingSnap') : t('accounts.seenAgo', {mins: fmtNumber(cluster.lastSeenMinutes, 0)});
       const ver = t('accounts.botVersion', {version: payload.status?.version || t('accounts.versionUnknown')});
+      const hasRemote = Boolean(cluster.remoteControl);
+      const isBusy = Boolean(cluster.remoteBusy || sendingRunClusters.has(cluster.id));
+      const runSelSet = getSelectedRunSet(cluster.id);
+      const runnableEmailsInCluster = new Set(
+        allAccs.filter(a => a.canRun && a.email).map(a => String(a.email).trim().toLowerCase()),
+      );
+      for (const em of [...runSelSet]) {
+        if (!runnableEmailsInCluster.has(em)) runSelSet.delete(em);
+      }
       const rows = accs.map(acc => {
         const kind = accountStatus(acc);
         const acts = Array.isArray(acc.activities) ? acc.activities : [];
         const errMsg = acc.lastError || acc.lastOutcome || acc.status || 'Error';
         const errTip = kind === 'error' ? `<span class="error-detail" tabindex="0" role="img" aria-label="${esc(errMsg)}" title="${esc(errMsg)}" data-error="${esc(errMsg)}">!</span>` : '';
         const tKey = `${cluster.name}:${acc.email || ''}`;
+        const emailLower = String(acc.email || '').trim().toLowerCase();
         const credKey = accountCredKey(cluster.id, acc.email);
         const totpEntry = centralTotpPayload?.codes?.[credKey] || null;
         let totpHtml = '—';
@@ -1131,6 +1424,23 @@
             <button type="button" class="central-pw-btn" data-copy-pw="${esc(credKey)}" data-cluster-id="${esc(cluster.id)}" data-email="${esc(acc.email)}" title="${esc(t('accounts.password.copy'))}">📋</button>
           </span>`;
         }
+        let runCellHtml = '';
+        if (hasRemote) {
+          if (acc.canRun) {
+            const disabled = !cluster.online || isBusy;
+            const title = !cluster.online
+              ? t('accounts.run.offline')
+              : isBusy
+                ? t('accounts.run.busy')
+                : t('accounts.run.account');
+            runCellHtml = `<td class="central-run-cell">
+              ${runnableEmailsInCluster.size > 1 ? `<input type="checkbox" class="central-run-check" data-offline="${cluster.online?0:1}" data-run-select-cluster="${esc(cluster.id)}" value="${esc(emailLower)}" ${runSelSet.has(emailLower) ? 'checked' : ''} ${disabled ? 'disabled' : ''} aria-label="Select ${esc(maskEmail(acc.email))}">` : ''}
+              <button type="button" class="button button-small central-run-btn" data-offline="${cluster.online?0:1}" data-run-account-cluster="${esc(cluster.id)}" data-run-cluster-name="${esc(cluster.name)}" data-run-email="${esc(acc.email)}" ${disabled ? 'disabled' : ''} title="${esc(title)}">▶</button>
+            </td>`;
+          } else {
+            runCellHtml = `<td><span class="tone-muted" title="${esc(t('accounts.run.noPerm'))}">—</span></td>`;
+          }
+        }
         const taskHtml = acts.length
           ? `<details class="tasks" data-task-key="${esc(tKey)}" ${expandedTasks.has(tKey) ? 'open' : ''}><summary>${esc(t('accounts.tasksCount', {count: acts.length}))}</summary><div class="task-list">${acts.map(tk => `<div class="task"><span>${esc(tk.title || tk.activity || 'Task')}</span><b>${esc(tk.status || 'unknown')}${tk.pointsGained != null ? ` · ${fmtNumber(tk.pointsGained, 0)}` : ''}</b></div>`).join('')}</div></details>`
           : '—';
@@ -1138,17 +1448,29 @@
           <td><strong>${esc(maskEmail(acc.email))}</strong></td>
           <td class="mono">${fmtNumber(acc.lastPoints, 0)}</td>
           <td class="mono">${acc.lastGained == null ? '—' : `+${fmtNumber(acc.lastGained, 0)}`}</td>
-          <td><span class="status ${kind}">${esc(acc.status || 'unknown')}</span>${errTip}</td>
+          <td data-pool-cluster="${esc(cluster.id)}" data-pool-account="${esc(emailLower)}"><span class="status ${kind}">${esc(acc.status || 'unknown')}</span>${errTip}</td>
           <td>${totpHtml}</td>
           <td>${pwHtml}</td>
+          ${runCellHtml}
           <td>${taskHtml}</td>
           <td class="mono">${esc(fmtDate(acc.lastEndAt))}</td>
         </tr>`;
       }).join('');
+      const busyBadge = isBusy
+        ? `<span class="central-busy-badge">${esc(cluster.botRunning ? t('accounts.run.running') : t('accounts.run.busy'))}</span>`
+        : '';
+      const remoteToolbar = hasRemote && (cluster.canRunAll || cluster.canRunAny)
+        ? `<div class="central-remote-bar">
+            ${payload.capabilities?.liveLogs ? `<label class="log-option"><input type="checkbox" data-log-option="${esc(cluster.id)}" ${logOptions.has(cluster.id) ? 'checked' : ''}> ${esc(t('logs.option'))}</label>` : ''}
+            ${cluster.canRunAll ? `<button type="button" class="button button-small button-primary" data-run-cluster-all="${esc(cluster.id)}" data-run-cluster-name="${esc(cluster.name)}" ${(!cluster.online || isBusy) ? 'disabled' : ''} title="${esc(!cluster.online ? t('accounts.run.offline') : isBusy ? t('accounts.run.busy') : t('accounts.run.cluster'))}">▶ ${esc(t('accounts.run.cluster'))}</button>` : ''}
+            ${runnableEmailsInCluster.size > 1 ? `<button type="button" class="button button-small" data-run-cluster-selected="${esc(cluster.id)}" data-run-cluster-name="${esc(cluster.name)}" ${(!cluster.online || isBusy || runSelSet.size === 0) ? 'disabled' : ''}>▶ ${esc(t('accounts.run.selected', { count: runSelSet.size }))}</button>` : ''}
+            ${isBusy ? `<span class="plan-muted">${esc(t('accounts.run.busy'))}</span>` : ''}
+          </div>`
+        : '';
       return `<details class="cluster" data-id="${esc(cluster.id)}" ${expandedClusters.has(cluster.id) ? 'open' : ''}>
         <summary>
           <div>
-            <div class="cluster-name">${icon('clusters', 'tone-blue')}<span>${esc(cluster.name)}</span><span class="online-badge ${cluster.online ? 'online' : ''}">${esc(cluster.online ? t('clusters.badge.online') : t('clusters.badge.offline'))}</span></div>
+            <div class="cluster-name">${icon('clusters', 'tone-blue')}<span>${esc(cluster.name)}</span><span class="online-badge ${cluster.online ? 'online' : ''}">${esc(cluster.online ? t('clusters.badge.online') : t('clusters.badge.offline'))}</span>${busyBadge}</div>
             <div class="cluster-meta">${esc(seen)} · ${esc(ver)}</div>
           </div>
           <div class="cluster-summary-stats">
@@ -1159,6 +1481,8 @@
           <span class="chevron" aria-hidden="true">›</span>
         </summary>
         <div class="cluster-body">
+          ${remoteToolbar}
+          <div data-job-list="${esc(cluster.id)}">${panels(cluster.id)}</div>
           <div class="table-wrap"><table>
             <thead><tr>
               <th>${esc(t('accounts.table.account'))}</th>
@@ -1167,10 +1491,11 @@
               <th>${esc(t('accounts.table.status'))}</th>
               <th>${esc(t('accounts.table.totp'))}</th>
               <th>${esc(t('accounts.table.password'))}</th>
+              ${hasRemote ? `<th>${esc(t('accounts.table.run'))}</th>` : ''}
               <th>${esc(t('accounts.table.tasks'))}</th>
               <th>${esc(t('accounts.table.lastRun'))}</th>
             </tr></thead>
-            <tbody>${rows || `<tr><td colspan="8">${esc(t('accounts.noAccountsInSnap'))}</td></tr>`}</tbody>
+            <tbody>${rows || `<tr><td colspan="${hasRemote ? 9 : 8}">${esc(t('accounts.noAccountsInSnap'))}</td></tr>`}</tbody>
           </table></div>
         </div>
       </details>`;
@@ -1299,14 +1624,61 @@
         } catch {
           showNotice('Copy failed', true);
         }
+        return;
       }
+      const runAccBtn = e.target.closest('button[data-run-account-cluster]');
+      if (runAccBtn) {
+        await sendClusterRunCommand(runAccBtn.dataset.runAccountCluster, {
+          mode: 'single',
+          emails: [runAccBtn.dataset.runEmail],
+          clusterName: runAccBtn.dataset.runClusterName,
+        });
+        return;
+      }
+      const runAllBtn = e.target.closest('button[data-run-cluster-all]');
+      if (runAllBtn) {
+        await sendClusterRunCommand(runAllBtn.dataset.runClusterAll, {
+          mode: 'all',
+          clusterName: runAllBtn.dataset.runClusterName,
+        });
+        return;
+      }
+      const runSelBtn = e.target.closest('button[data-run-cluster-selected]');
+      if (runSelBtn) {
+        const cid = runSelBtn.dataset.runClusterSelected;
+        const emails = [...getSelectedRunSet(cid)];
+        if (!emails.length) return;
+        await sendClusterRunCommand(cid, {
+          mode: 'selected',
+          emails,
+          clusterName: runSelBtn.dataset.runClusterName,
+        });
+      }
+    });
+    $('#accDirectory', host).addEventListener('change', e => {
+      const option = e.target.dataset.logOption;
+      if (option) {
+        if (e.target.checked) logOptions.add(option);
+        else logOptions.delete(option);
+        return;
+      }
+      const cb = e.target.closest('input[data-run-select-cluster]');
+      if (!cb) return;
+      const cid = cb.dataset.runSelectCluster;
+      const set = getSelectedRunSet(cid);
+      if (cb.checked) set.add(cb.value);
+      else set.delete(cb.value);
+      updateDirOnly();
     });
     startCentralTotpTicker();
     if (!centralTotpPayload) loadAccountTotps({ updateDom: false }).then(() => { if (activeRoute === 'accounts') updateDirOnly(); });
     $('#accDirectory', host).addEventListener('toggle', e => {
       const el = e.target;
       if (el.matches('details.cluster')) {
-        if (el.open) expandedClusters.add(el.dataset.id);
+        if (el.open) {
+          expandedClusters.add(el.dataset.id);
+          el.querySelectorAll('run-logs').forEach(panel=>{ if (logSessions.get(panel.dataset.job)?.follow) panel.scrollEnd(); });
+        }
         else expandedClusters.delete(el.dataset.id);
       } else if (el.matches('details.tasks')) {
         if (el.open) expandedTasks.add(el.dataset.taskKey);
@@ -1968,6 +2340,8 @@
     shareTargetUserId = '';
     shareAllAccounts = false;
     shareSelectedEmails = new Set();
+    shareRunAll = false;
+    shareRunnableEmails = new Set();
     clusterSharesList = [];
     renderClustersPage();
     try {
@@ -1993,9 +2367,13 @@
     if (existing) {
       shareAllAccounts = Boolean(existing.shareAll);
       shareSelectedEmails = new Set(existing.sharedEmails || []);
+      shareRunAll = Boolean(existing.runAll);
+      shareRunnableEmails = new Set(existing.runnableEmails || []);
     } else {
       shareAllAccounts = false;
       shareSelectedEmails = new Set();
+      shareRunAll = false;
+      shareRunnableEmails = new Set();
     }
   }
 
@@ -2030,20 +2408,46 @@
             <input id="clShareAll" type="checkbox" ${shareAllAccounts ? 'checked' : ''}>
             <strong>${esc(t('clusters.share.allAccounts'))}</strong>
           </label>
-          ${!shareAllAccounts ? `<div>
+          ${shareAllAccounts ? `<label class="share-acc-check" style="background:var(--surface-alt)">
+            <input id="clShareRunAll" type="checkbox" ${shareRunAll ? 'checked' : ''}>
+            <span>${esc(t('clusters.share.runAllAccounts'))}</span>
+          </label>
+          ${!shareRunAll && sharingAccs.length ? `<div>
+            <small class="tone-muted">${esc(t('clusters.share.pickRunAccounts', {selected: shareRunnableEmails.size, total: sharingAccs.length}))}</small>
+            <div class="share-accounts-grid">
+              ${sharingAccs.map(a => {
+                const emailKey = String(a.email || '').trim().toLowerCase();
+                const runChecked = shareRunnableEmails.has(emailKey);
+                return `<div class="share-acc-row">
+                  <label class="share-acc-check">
+                    <input type="checkbox" name="shareRunEmail" value="${esc(emailKey)}" ${runChecked ? 'checked' : ''}>
+                    <span title="${esc(maskEmail(a.email))}">${esc(maskEmail(a.email))}</span>
+                    <small>${esc(t('clusters.share.allowRun'))}</small>
+                  </label>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>` : ''}` : `<div>
             <small class="tone-muted">${esc(t('clusters.share.pickAccounts', {selected: shareSelectedEmails.size, total: sharingAccs.length}))}</small>
             <div class="share-accounts-grid">
               ${sharingAccs.map(a => {
                 const emailKey = String(a.email || '').trim().toLowerCase();
                 const checked = shareSelectedEmails.has(emailKey);
-                return `<label class="share-acc-check">
-                  <input type="checkbox" name="shareEmail" value="${esc(emailKey)}" ${checked ? 'checked' : ''}>
-                  <span title="${esc(maskEmail(a.email))}">${esc(maskEmail(a.email))}</span>
-                  <small>${fmtNumber(a.lastPoints, 0)}</small>
-                </label>`;
+                const runChecked = checked && shareRunnableEmails.has(emailKey);
+                return `<div class="share-acc-row">
+                  <label class="share-acc-check">
+                    <input type="checkbox" name="shareEmail" value="${esc(emailKey)}" ${checked ? 'checked' : ''}>
+                    <span title="${esc(maskEmail(a.email))}">${esc(maskEmail(a.email))}</span>
+                    <small>${fmtNumber(a.lastPoints, 0)}</small>
+                  </label>
+                  <label class="share-run-toggle${checked ? '' : ' is-disabled'}">
+                    <input type="checkbox" name="shareRunEmail" value="${esc(emailKey)}" ${runChecked ? 'checked' : ''} ${checked ? '' : 'disabled'}>
+                    <span>${esc(t('clusters.share.allowRun'))}</span>
+                  </label>
+                </div>`;
               }).join('')}
             </div>
-          </div>` : ''}
+          </div>`}
           <div class="editor-actions" style="margin-top:4px">
             <button id="clShareSubmit" class="button button-primary" type="submit">${icon('check')}<span>${esc(t('clusters.share.save'))}</span></button>
             <button id="clShareCancel" class="button" type="button">${esc(t('clusters.editor.cancel'))}</button>
@@ -2053,9 +2457,15 @@
         ${clusterSharesList.length ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
           <strong style="display:block;margin-bottom:8px;font-size:13px">${esc(t('clusters.share.listTitle', {count: clusterSharesList.length}))}</strong>
           <div class="prefs-list">
-            ${clusterSharesList.map(s => `<div class="pref-row">
+            ${clusterSharesList.map(s => {
+              const runBadge = s.runAll
+                ? `<span class="reward-badge is-premium">${esc(t('clusters.share.runAllBadge'))}</span>`
+                : (s.runnableEmails?.length
+                  ? `<span class="reward-badge is-basic">${esc(t('clusters.share.runSomeBadge', { count: s.runnableEmails.length }))}</span>`
+                  : `<span class="tone-muted" style="font-size:11px">· ${esc(t('clusters.share.viewOnlyBadge'))}</span>`);
+              return `<div class="pref-row">
               <div class="pref-info">${icon('users', 'tone-green')}<div>
-                <strong>${esc(s.targetUsername)}</strong>
+                <strong>${esc(s.targetUsername)} ${runBadge}</strong>
                 <small>${s.shareAll
                   ? esc(t('clusters.share.allBadge'))
                   : esc(s.sharedEmails.map(e => maskEmail(e)).join(', '))}</small>
@@ -2064,7 +2474,8 @@
                 <button class="button button-small" type="button" data-edit-share="${esc(s.targetUserId)}">${icon('edit')}<span>${esc(t('clusters.share.edit'))}</span></button>
                 <button class="button button-small button-danger" type="button" data-revoke-share="${esc(s.targetUserId)}" data-revoke-name="${esc(s.targetUsername)}">${icon('trash')}<span>${esc(t('clusters.share.revoke'))}</span></button>
               </div>
-            </div>`).join('')}
+            </div>`;
+            }).join('')}
           </div>
         </div>` : ''}
       </section>` : '';
@@ -2241,12 +2652,31 @@
     });
     $('#clShareAll', host)?.addEventListener('change', e => {
       shareAllAccounts = e.target.checked;
+      if (!shareAllAccounts) shareRunAll = false;
+      renderClustersPage();
+    });
+    $('#clShareRunAll', host)?.addEventListener('change', e => {
+      shareRunAll = e.target.checked;
       renderClustersPage();
     });
     host.querySelectorAll('input[name="shareEmail"]').forEach(inp => {
       inp.addEventListener('change', () => {
         if (inp.checked) shareSelectedEmails.add(inp.value);
-        else shareSelectedEmails.delete(inp.value);
+        else {
+          shareSelectedEmails.delete(inp.value);
+          shareRunnableEmails.delete(inp.value);
+        }
+        renderClustersPage();
+      });
+    });
+    host.querySelectorAll('input[name="shareRunEmail"]').forEach(inp => {
+      inp.addEventListener('change', () => {
+        if (inp.checked) {
+          shareRunnableEmails.add(inp.value);
+          if (!shareAllAccounts) shareSelectedEmails.add(inp.value);
+        } else {
+          shareRunnableEmails.delete(inp.value);
+        }
         renderClustersPage();
       });
     });
@@ -2263,6 +2693,8 @@
             targetUserId: targetUid,
             shareAll: shareAllAccounts,
             sharedEmails: [...shareSelectedEmails],
+            runAll: shareAllAccounts ? shareRunAll : false,
+            runnableEmails: [...shareRunnableEmails],
           }),
         });
         clusterSharesList = res.shares || [];
@@ -2478,44 +2910,12 @@
               <button id="regenIngestToken" class="button button-small button-danger" type="button">${esc(t('settings.account.regen'))}</button>
             </div>
           </div>
-          <div class="pref-row pref-row-stack">
-            <div class="pref-info">${icon('shield', 'tone-muted')}<div><strong>${esc(t('settings.account.changePass'))}</strong></div></div>
-            <form id="changePassForm" class="inline-account-form">
-              <input id="curPassInput" type="password" autocomplete="current-password" required placeholder="${esc(t('settings.account.currentPass'))}" aria-label="${esc(t('settings.account.currentPass'))}">
-              <input id="newPassInput" type="password" autocomplete="new-password" minlength="6" maxlength="128" required placeholder="${esc(t('settings.account.newPass'))}" aria-label="${esc(t('settings.account.newPass'))}">
-              <button id="savePassBtn" class="button button-small button-primary" type="submit">${icon('check')}<span>${esc(t('settings.account.savePass'))}</span></button>
-            </form>
+          <div class="pref-row">
+            <div class="pref-info">Authentik SSO</div>
+            <a class="button button-small" href="/runs#admin">Phê duyệt và phân quyền</a>
           </div>
         </div>
-      </section>
-
-      ${sessionInfo?.role === 'admin' ? `<section class="section">
-        <div class="section-head">
-          <h2 class="section-title">${icon('users', 'tone-green section-icon')}<span>${esc(t('settings.users.title'))}</span></h2>
-        </div>
-        <p class="plan-muted" style="margin:-6px 0 14px">${esc(t('settings.users.desc'))}</p>
-        <form id="createUserForm" class="inline-account-form" style="margin-bottom:14px">
-          <input id="newUserName" type="text" pattern="[A-Za-z0-9._-]{3,40}" maxlength="40" required placeholder="${esc(t('settings.users.username'))}" aria-label="${esc(t('settings.users.username'))}">
-          <input id="newUserPass" type="password" minlength="6" maxlength="128" required placeholder="${esc(t('settings.users.password'))}" aria-label="${esc(t('settings.users.password'))}">
-          <select id="newUserRole" class="pref-select" aria-label="${esc(t('settings.users.role'))}">
-            <option value="user">${esc(t('settings.users.roleUser'))}</option>
-            <option value="admin">${esc(t('settings.users.roleAdmin'))}</option>
-          </select>
-          <button id="createUserBtn" class="button button-small button-primary" type="submit">${icon('plus')}<span>${esc(t('settings.users.createBtn'))}</span></button>
-        </form>
-        <div class="prefs-list">
-          ${usersList.map(u => `<div class="pref-row">
-            <div class="pref-info">${icon('users', u.role === 'admin' ? 'tone-blue' : 'tone-muted')}<div>
-              <strong>${esc(u.username)} <span class="reward-badge ${u.role === 'admin' ? 'is-premium' : 'is-basic'}">${esc(u.role === 'admin' ? t('settings.users.roleAdmin') : t('settings.users.roleUser'))}</span></strong>
-              <small>${esc(t('settings.users.clusters', {count: fmtNumber(u.clusterCount || 0, 0)}))} · ${esc(fmtDate(u.createdAt))}</small>
-            </div></div>
-            <div class="pref-control">
-              <button class="button button-small" type="button" data-reset-user="${esc(u.id)}" data-reset-name="${esc(u.username)}">${esc(t('settings.users.resetPass'))}</button>
-              ${u.id !== 'admin' && u.id !== sessionInfo.userId ? `<button class="button button-small button-danger" type="button" data-del-user="${esc(u.id)}" data-del-name="${esc(u.username)}">${icon('trash')}<span>${esc(t('settings.users.delete'))}</span></button>` : ''}
-            </div>
-          </div>`).join('')}
-        </div>
-      </section>` : ''}`;
+      </section>`;
 
     if (cfg) {
       syncGroupChecks(host);
@@ -2604,61 +3004,6 @@
         showNotice(t('settings.account.regenerated'));
         renderSettings();
       } catch (err) { showNotice(err.message, 'error'); }
-    });
-    $('#changePassForm', host)?.addEventListener('submit', async e => {
-      e.preventDefault();
-      const btn = $('#savePassBtn', host);
-      btn.disabled = true;
-      try {
-        await api('/api/account/password', {
-          method: 'POST',
-          body: JSON.stringify({
-            currentPassword: $('#curPassInput', host).value,
-            newPassword: $('#newPassInput', host).value,
-          }),
-        });
-        $('#curPassInput', host).value = '';
-        $('#newPassInput', host).value = '';
-        showNotice(t('settings.account.passSaved'));
-      } catch (err) { showNotice(err.message, 'error'); }
-      finally { btn.disabled = false; }
-    });
-    $('#createUserForm', host)?.addEventListener('submit', async e => {
-      e.preventDefault();
-      const btn = $('#createUserBtn', host);
-      btn.disabled = true;
-      try {
-        const username = $('#newUserName', host).value.trim();
-        const password = $('#newUserPass', host).value;
-        const role = $('#newUserRole', host).value;
-        await api('/api/users', {method: 'POST', body: JSON.stringify({username, password, role})});
-        showNotice(t('settings.users.created', {user: username}));
-        await loadUsers();
-      } catch (err) { showNotice(err.message, 'error'); }
-      finally { btn.disabled = false; }
-    });
-    host.querySelectorAll('[data-reset-user]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const newPassword = window.prompt(t('settings.users.resetPrompt', {user: btn.dataset.resetName}));
-        if (!newPassword) return;
-        try {
-          await api(`/api/users/${encodeURIComponent(btn.dataset.resetUser)}/password`, {
-            method: 'PATCH',
-            body: JSON.stringify({newPassword}),
-          });
-          showNotice(t('settings.users.resetDone', {user: btn.dataset.resetName}));
-        } catch (err) { showNotice(err.message, 'error'); }
-      });
-    });
-    host.querySelectorAll('[data-del-user]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (!window.confirm(t('settings.users.confirmDelete', {user: btn.dataset.delName}))) return;
-        try {
-          await api(`/api/users/${encodeURIComponent(btn.dataset.delUser)}`, {method: 'DELETE'});
-          showNotice(t('settings.users.deleted', {user: btn.dataset.delName}));
-          await loadUsers();
-        } catch (err) { showNotice(err.message, 'error'); }
-      });
     });
   }
 
@@ -2786,19 +3131,9 @@
     }
   }
 
-  async function loadUsers() {
-    if (sessionInfo?.role !== 'admin') return;
-    try {
-      const res = await api('/api/users');
-      usersList = res.users || [];
-      if (activeRoute === 'settings') renderSettings();
-    } catch {}
-  }
-
   async function loadSession() {
     try {
       sessionInfo = await api('/api/session');
-      if (sessionInfo?.role === 'admin') loadUsers();
       if (activeRoute === 'settings') renderSettings();
     } catch {}
   }
@@ -2853,4 +3188,5 @@
   loadPlanner();
   loadAllGroupsSummary();
   resetRefreshTimer();
+  connectCentralEvents();
 })();
