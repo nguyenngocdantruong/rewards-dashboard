@@ -285,6 +285,10 @@ test("chart data uses exactly 30 ICT dates, current groups and the viewer's acco
   ]);
   assert.equal(view.groupDaily.find((g) => g.day === view.day && g.grp === "One").gained, 8);
   assert.equal(m.state("admin").daily[0].gained, 120);
+  assert.deepEqual(view.accounts.find((a) => a.id === x).history, { "2026-11-16": 5, "2026-12-15": 8 });
+  assert.deepEqual(view.accounts.find((a) => a.id === y).history, { "2026-12-15": 12 });
+  assert.ok(!view.accounts.some((a) => a.id === other));
+  assert.deepEqual(m.state("admin").accounts.find((a) => a.id === other).history, { "2026-12-15": 100 });
 });
 
 test("delay between accounts is sampled from the frozen profile, old and equal delays remain exact", (t) => {

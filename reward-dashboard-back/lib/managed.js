@@ -585,24 +585,33 @@ function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetc
       : [];
     // Use current membership and full calendar days in ICT, including today.
     const midnight = Date.parse(base.day + "T00:00:00+07:00");
-    const groupDaily = all(
-      "SELECT a.grp, date(p.t/1000,'unixepoch','+7 hours') day, sum(p.gained) gained FROM mc_points p JOIN mc_accounts a ON a.id=p.account WHERE p.t>=? AND p.t<?" +
+    // Keep daily points per account so any combination of client filters can
+    // be reflected in the chart without a round trip or leaking other users' rows.
+    const dates = all(
+      "SELECT p.account, date(p.t/1000,'unixepoch','+7 hours') day, sum(p.gained) gained FROM mc_points p JOIN mc_accounts a ON a.id=p.account WHERE p.t>=? AND p.t<?" +
         (admin ? "" : " AND a.uid=?") +
-        " GROUP BY day,a.grp ORDER BY day DESC",
+        " GROUP BY day,p.account ORDER BY day DESC",
       midnight - 29 * day,
       midnight + day,
       ...args,
     );
-    const totals = new Map();
-    for (const row of groupDaily) totals.set(row.day, (totals.get(row.day) || 0) + row.gained);
+    const byId = new Map(accounts.map((a) => [a.id, a]));
+    const totals = new Map(),
+      groups = new Map(),
+      stats = [];
+    for (const { account, day, gained } of dates) {
+      const a = byId.get(account);
+      (a.history ??= {})[day] = gained;
+      if (day === base.day) stats.push({ id: account, gained });
+      totals.set(day, (totals.get(day) ?? 0) + gained);
+      if (!groups.has(day)) groups.set(day, new Map());
+      const sums = groups.get(day);
+      sums.set(a.grp, (sums.get(a.grp) ?? 0) + gained);
+    }
     const daily = Array.from(totals, ([day, gained]) => ({ day, gained }));
-    const stats = all(
-      "SELECT a.id,SUM(p.gained) gained FROM mc_points p JOIN mc_accounts a ON a.id=p.account WHERE t>=?" +
-        (admin ? "" : " AND a.uid=?") +
-        " GROUP BY a.id",
-      Date.parse(date(now()) + "T00:00:00+07:00"),
-      ...args,
-    );
+    const groupDaily = Array.from(groups, ([day, sums]) =>
+      Array.from(sums, ([grp, gained]) => ({ day, grp, gained })),
+    ).flat();
     return {
       ...base,
       daily,

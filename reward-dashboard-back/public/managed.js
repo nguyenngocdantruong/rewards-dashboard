@@ -8,12 +8,18 @@ const $ = (q) => document.querySelector(q),
 let s,
   selected = "",
   tab = "",
-  group = "",
   busy = false,
   saving = false;
 
 const { icon, PATHS } = window.ICONS;
 Object.assign(PATHS, {
+  filter: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
+  sort: '<path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/>',
+  up: '<path d="M12 21V3m-7 7 7-7 7 7"/>',
+  down: '<path d="M12 3v18m-7-7 7 7 7-7"/>',
+  minus: '<path d="M5 12h14"/>',
+  journal: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  send: '<path d="M3 10 21 3l-4 18-6-6-4 3 1-6-5-2zm5 2 8-5-5 8"/>',
   play: '<path d="M6 4.7Q6 3 7.6 4l12 7q1.8 1 0 2l-12 7Q6 21 6 19.3Z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
   stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
@@ -23,6 +29,8 @@ Object.assign(PATHS, {
   moon: '<path d="M21 13A9 9 0 0 1 11 3 9.1 9.1 0 1 0 21 13Z"/>',
 });
 const actionIcons = {
+  view: "clock",
+  none: "minus",
   start: "play",
   bulk: "bulk",
   all: "check",
@@ -90,8 +98,15 @@ const names = {
   suspended: "Tạm khóa",
   rejected: "Từ chối",
 };
-const status = (k) =>
-  `<span class="${["active", "completed"].includes(k) ? "good" : ["failed", "suspended", "blocked", "rejected"].includes(k) ? "bad" : "warm"}">${esc(names[k] || k)}</span>`;
+function status(k) {
+  const good = ["active", "completed"].includes(k),
+    bad = ["failed", "suspended", "blocked", "rejected"].includes(k);
+  return flag(
+    names[k] || k,
+    good ? "check" : bad ? "alert" : k === "running" ? "activity" : k === "paused" ? "pause" : "clock",
+    good ? "good" : bad ? "bad" : k === "running" ? "live" : "warm",
+  );
+}
 const action = (k, text, i = "", style = "") => {
   const glyph =
     actionIcons[k] ||
@@ -112,14 +127,9 @@ const input = (name, title, value = "", type = "text", extra = "") =>
   `<label>${esc(title)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 const select = (name, title, options) =>
   `<label>${esc(title)}<select name="${name}">${options}</select></label>`;
-const table = (heads, rows, empty = "Chưa có dữ liệu") =>
-  rows.length
-    ? `<div class="scroll"><table><thead><tr>${heads.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map((cols) => `<tr>${cols.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
-    : `<div class="empty">${esc(empty)}</div>`;
-const panel = (title, inside, tools = "") =>
-  `<section class="panel"><div class="tools row spread"><h2>${title}</h2>${tools}</div>${inside}</section>`;
+const panel = (title, inside, tools = "", glyph = "settings") =>
+  `<section class="panel"><div class="tools row spread"><h2>${icon(glyph)}${title}</h2>${tools}</div>${inside}</section>`;
 const user = (i) => esc(s.users?.find((u) => u.id === i)?.username || "Tôi");
-const cluster = (i) => esc(s.clusters.find((c) => c.id === i)?.name || (i ? "Không khả dụng" : "Tự chọn"));
 const own = () => s.accounts.filter((a) => a.uid === s.policy.uid);
 const proxies = () => [
   ...s.proxies,
@@ -138,8 +148,11 @@ const getProfile = (current) =>
 let period = 7;
 const when = (d) => d.slice(8, 10) + "/" + d.slice(5, 7);
 function activityChart() {
-  const series = group ? (s.groupDaily ?? []).filter((x) => x.grp === group) : s.daily;
-  const points = new Map(series.map((x) => [x.day, x.gained]));
+  const points = new Map();
+  for (const account of shown) {
+    for (const [date, gained] of Object.entries(account.history ?? {}))
+      points.set(date, (points.get(date) ?? 0) + gained);
+  }
   const end = Date.parse(s.day + "T00:00:00Z");
   const days = Array.from({ length: period }, (_, i) => {
     const day = new Date(end - (period - i - 1) * 86400000).toISOString().slice(0, 10);
@@ -167,7 +180,7 @@ function activityChart() {
    <div class="row spread"><h2>${icon("chart")} Điểm đã nhận</h2>
      <div role="group" aria-label="Khoảng thống kê" class="range">${[7, 30].map((n) => `<button type="button" aria-pressed="${period === n}" data-do="range" data-id="${n}">${n} ngày</button>`).join("")}</div>
    </div>
-   <div class="row spread totals"><div><strong>${hasData ? fmt(total) : "—"}</strong> <span class="muted">${esc(group || "Tất cả các nhóm")}</span></div>
+   <div class="row spread totals"><div><strong>${hasData ? fmt(total) : "—"}</strong> <span class="muted">${esc(chartCaption)}</span></div>
    <output id="readout">${today != null ? "Hôm nay · " + fmt(today) + " điểm" : when(days[0].day) + " – " + when(s.day)}</output></div>
    ${hasData ? `<div class="plot days-${period}" role="group" aria-label="Điểm từng ngày. Dùng phím mũi tên để xem từng ngày.">${bars}</div>` : `<p class="empty">Chưa ghi nhận điểm trong ${period} ngày này.</p>`}
  </section>`;
@@ -182,43 +195,165 @@ function schedulePanel() {
    <p>${enabled ? "Bỏ qua tài khoản đã hoàn tất hôm nay hoặc đang chạy." : "Chọn giờ và tài khoản để chạy tự động một lần mỗi ngày."}</p>
  </section>`;
 }
+
+let shown = [],
+  chartCaption = "";
+const username = (id) =>
+  s.users?.find((x) => x.id === id)?.username || (id === s.policy.uid ? "Tôi" : "Không khả dụng");
+const machine = (id) => s.clusters.find((c) => c.id === id)?.name || (id ? "Không khả dụng" : "Tự chọn");
+const filter = (key, label, get, opts = {}) => ({ key, label, get, ...opts });
+const stateTitle = (k) => names[k] || k;
+const bounds = (label, get) => [
+  filter("min", "Tối thiểu " + label, get, { type: "min" }),
+  filter("max", "Tối đa " + label, get, { type: "max" }),
+];
+const grids = managedTables.create({
+  esc,
+  option,
+  icon,
+  render,
+  onSearch(id) {
+    if (id !== "accounts") return;
+    const chart = $(".activity");
+    if (chart) chart.outerHTML = activityChart();
+    syncSelection();
+  },
+});
+const table = grids.table;
 function accounts() {
-  const groups = [...new Set(s.accounts.map((a) => a.grp).filter(Boolean))];
-  if (!groups.includes(group)) group = "";
-  const filtered = s.accounts.filter((a) => !group || group === a.grp);
-  if (group) for (const id of chosen) if (!filtered.some((a) => a.id === id)) chosen.delete(id);
   const byProxy = new Map(proxies().map((p) => [p.id, p]));
   const gains = new Map(s.stats.map((r) => [r.id, r.gained]));
-  const rows = filtered.map((a) => {
+  const rows = s.accounts.map((a) => {
     const p = byProxy.get(a.proxy);
-    const warn = !p || p.online === false;
-    const points = gains.get(a.id);
-    return [
-      a.uid === s.policy.uid
-        ? `<input type="checkbox" aria-label="${esc(a.email)}" data-account="${a.id}" ${chosen.has(a.id) ? "checked" : ""}>`
-        : "",
-      `<strong>${esc(a.email)}</strong><small>${esc(a.grp || "Chưa chia nhóm")}${s.admin ? " · " + user(a.uid) : ""}</small>`,
-      `<span class="balance">${fmt(a.points)}</span>`,
-      `<span class="${points > 0 ? "good" : "muted"}">${points > 0 ? "+" : ""}${fmt(points ?? 0)}</span>`,
-      `<span class="network ${warn ? "warm" : ""}">${icon(warn ? "alert" : a.proxy === "direct" ? "globe" : "share")}${esc(p?.name || "Chưa khả dụng")}</span>`,
-      a.home
-        ? `<span class="machine ${a.offline ? "warm" : ""}">${icon(a.offline ? "alert" : "clusters")}<span><span class="mobileLabel">Phiên tại </span>${cluster(a.home)}</span></span>${a.offline ? '<small class="warm">Máy không khả dụng</small>' : ""}`
-        : '<span class="muted">Chưa có phiên</span>',
-      `${action("account", "Sửa", a.id, "link")} ${s.admin ? action("transfer", "Chuyển", a.id, "link") : ""}`,
-    ];
+    const shared = a.proxy.startsWith("ts:");
+    const personal = !shared && a.proxy !== "direct";
+    const privateName = personal && a.uid !== s.policy.uid;
+    const node = shared ? s.clusters.find((c) => c.proxies.some((x) => x.id === a.proxy)) : null;
+    const name =
+      node?.proxies.find((x) => x.id === a.proxy)?.name ??
+      (privateName ? "Proxy cá nhân" : (p?.name ?? "Chưa khả dụng"));
+    const warn = (!p && !privateName) || p?.online === false;
+    return {
+      ...a,
+      owner: username(a.uid),
+      today: gains.get(a.id) ?? 0,
+      connection: shared ? "Tailscale" : personal ? "Proxy cá nhân" : "IP trực tiếp",
+      network: name,
+      server: node?.name,
+      alert: warn ? (p ? "Ngoại tuyến" : "Chưa khả dụng") : "",
+      host: a.home ? machine(a.home) : "Chưa có phiên",
+      session: !a.home ? "Chưa có phiên" : a.offline ? "Máy không khả dụng" : "Đã có phiên",
+    };
+  });
+  const ownerList = [...new Set(rows.map((a) => a.uid))]
+    .filter((id) => id !== s.policy.uid)
+    .map((id) => [id, username(id)]);
+  const accountTable = table({
+    id: "accounts",
+    label: "Tài khoản",
+    rows,
+    placeholder: "Tìm email, nhóm, proxy…",
+    filters: [
+      filter("group", "Nhóm", (a) => a.grp || "Chưa chia nhóm", { main: true, all: "Tất cả các nhóm" }),
+      ...(s.admin
+        ? [
+            filter("owner", "Chủ sở hữu", (a) => a.uid, {
+              main: true,
+              all: "Tất cả tài khoản",
+              initial: s.policy.uid,
+              options: [[s.policy.uid, "Admin sở hữu"], ...ownerList],
+            }),
+          ]
+        : []),
+      filter("connection", "Loại kết nối", (a) => a.connection),
+      filter("proxy", "Proxy", (a) => a.network),
+      filter("host", "Máy có phiên", (a) => a.host),
+      filter("session", "Trạng thái phiên", (a) => a.session),
+      filter("availability", "Trạng thái kết nối", (a) => a.alert || "Không có cảnh báo"),
+      filter("earned", "Điểm hôm nay", (a) => (a.today > 0 ? "Đã nhận điểm" : "Chưa nhận điểm")),
+      ...bounds("tổng điểm", (a) => a.points),
+    ],
+    extra: (a) => [a.grp || "Chưa chia nhóm", a.connection, a.alert, a.server, a.owner, a.session].join(" "),
+    columns: [
+      [
+        "",
+        null,
+        (a) =>
+          a.uid === s.policy.uid
+            ? `<input type="checkbox" aria-label="${esc(a.email)}" data-account="${esc(a.id)}" ${chosen.has(a.id) ? "checked" : ""}>`
+            : "",
+      ],
+      [
+        "Tài khoản",
+        (a) => a.email,
+        (a) =>
+          `<strong>${esc(a.email)}</strong><small>${esc(a.grp || "Chưa chia nhóm")}</small>${s.admin && grids.state("accounts").owner !== s.policy.uid ? `<small class="owner-line">${icon("users")}${esc(a.owner)}</small>` : ""}`,
+      ],
+      ["Tổng điểm", (a) => a.points, (a) => `<span class="balance">${fmt(a.points)}</span>`],
+      [
+        "Hôm nay",
+        (a) => a.today,
+        (a) =>
+          `<span class="${a.today > 0 ? "good" : "muted"}">${a.today > 0 ? "+" : ""}${fmt(a.today)}</span>`,
+      ],
+      [
+        "Kết nối",
+        (a) => a.network,
+        (a) =>
+          `<span class="network ${a.alert ? "warm" : ""}">${icon(a.alert ? "alert" : a.proxy === "direct" ? "globe" : "share")}<span>${esc(a.network)}${a.server ? `<small>${esc(a.server)}</small>` : ""}${a.alert && a.alert !== a.network ? `<small class="warm">${esc(a.alert)}</small>` : ""}</span></span>`,
+      ],
+      [
+        "Máy có phiên",
+        (a) => a.host,
+        (a) =>
+          a.home
+            ? `<span class="machine ${a.offline ? "warm" : ""}">${icon(a.offline ? "alert" : "clusters")}<span><span class="mobileLabel">Phiên tại </span>${esc(a.host)}</span></span>${a.offline ? '<small class="warm">Máy không khả dụng</small>' : ""}`
+            : '<span class="muted">Chưa có phiên</span>',
+      ],
+      [
+        "Thao tác",
+        null,
+        (a) =>
+          `${action("account", "Sửa", a.id, "link")} ${s.admin ? action("transfer", "Chuyển", a.id, "link") : ""}`,
+      ],
+    ],
+    tools: `<div class="tools row spread">
+   <div class="row group-tools">${action("all", "Chọn tất cả")}${action("none", "Bỏ chọn", "", "link")}</div>
+   <div class="row selection">${action("bulk", "Sửa hàng loạt")}${action("start", "Chạy đã chọn", "", "primary")}</div>
+  </div>`,
+    onRows(visible, state) {
+      shown = visible;
+      chartCaption = [
+        state.group || "Tất cả các nhóm",
+        s.admin
+          ? state.owner === s.policy.uid
+            ? "Admin sở hữu"
+            : state.owner
+              ? username(state.owner)
+              : "Tất cả chủ sở hữu"
+          : "",
+        `${visible.length} tài khoản`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const ids = new Set(visible.filter((a) => a.uid === s.policy.uid).map((a) => a.id));
+      for (const id of chosen) if (!ids.has(id)) chosen.delete(id);
+    },
+    empty: "Thêm tài khoản để bắt đầu. Bạn có thể chọn proxy cá nhân hoặc proxy được cấp.",
   });
   return `<div class="row spread heading"><div><h1>Tài khoản kiếm điểm</h1><p>${s.admin ? `${s.accounts.length} tài khoản · ${own().length} của bạn` : `${own().length} tài khoản · ${s.manual}/${s.policy.manual} lượt chạy tay hôm nay`}</p></div>${action("account", "Thêm tài khoản", "", "primary")}</div>
  <div class="overview">${activityChart()}${schedulePanel()}</div>
- <section class="panel roster"><div class="tools row spread">
-   <div class="row group-tools"><select aria-label="Nhóm" id="group">${option("", "Tất cả các nhóm", group) + groups.map((g) => option(g, g, group)).join("")}</select>${action("all", "Chọn nhóm")}${action("none", "Bỏ chọn", "", "link")}</div>
-   <div class="row selection">${action("bulk", "Sửa hàng loạt")}${action("start", "Chạy đã chọn", "", "primary")}</div>
- </div>
- ${table(["", "Tài khoản", "Tổng điểm", "Hôm nay", "Kết nối", "Máy có phiên", "Thao tác"], rows, "Thêm tài khoản để bắt đầu. Bạn có thể chọn proxy cá nhân hoặc proxy được cấp.")}</section>`;
+ <section class="panel roster">${accountTable}</section>`;
 }
+
 function syncSelection() {
   const start = $('[data-do="start"]');
   if (!start) return;
   start.innerHTML = icon("play") + `Chạy đã chọn (${chosen.size})`;
+  const count = shown.filter((a) => a.uid === s.policy.uid).length;
+  const all = $('[data-do="all"]');
+  all.disabled = !count;
+  all.innerHTML = icon("check") + (s.admin && shown.length > count ? "Chọn của tôi" : "Chọn tất cả");
   start.disabled = !chosen.size || s.maintenance;
   $('[data-do="bulk"]').disabled = !chosen.size;
   $('[data-do="none"]').hidden = !chosen.size;
@@ -279,128 +414,280 @@ document.addEventListener("keydown", (e) => {
   $(`[data-day="${index}"]`)?.focus();
 });
 
-function runs() {
-  const r = s.runs.find((r) => r.id === s.selected);
-  const active = r && ["waiting", "running", "paused", "draining", "stopping"].includes(r.state);
-  const rows = s.runs.map((x) => [
-    action("view", clock(x.created), x.id, "link") +
-      `<small>${esc(x.day)} · ${x.kind === "auto" ? "Tự động" : "Thủ công"}</small>`,
-    user(x.uid) +
-      `<small>${x.tasks.filter((t) => t.state === "completed").length}/${x.tasks.length} hoàn tất</small>`,
-    status(x.state),
-  ]);
-  const who = (t) => esc(s.accounts.find((a) => a.id === t?.account)?.email || "Đã chuyển hoặc xóa");
-  const ts = r?.tasks.map((t) => [who(t), cluster(t.cluster), status(t.state), fmt(t.gained)]) || [];
-  return `<h1>${s.admin ? "Điều phối lượt chạy" : "Lịch sử chạy"}</h1><p>Giờ Việt Nam · Cập nhật tự động</p><div class="split">
- ${panel("Các lượt chạy", table(["Bắt đầu", "Người chạy", "Trạng thái"], rows, "Bạn chưa có Run nào."))}
- <div>${r ? panel(`${user(r.uid)} · ${clock(r.created)}`, table(["Tài khoản", "Cluster", "Trạng thái", "Điểm nhận"], ts) + `<div class="tools row spread"><h3>Nhật ký</h3>${status(r.state)}</div><div class="logs">${s.logs.map((l) => `<div><time>${clock(l.t)}</time><span>${who(r.tasks.find((t) => t.id === l.task))}</span> ${esc(l.message)}</div>`).join("") || "Chưa có log cho lượt này."}</div>`, active ? `<div class="row">${s.admin && ["waiting", "running", "paused"].includes(r.state) ? (r.state === "paused" ? action("resume", "Tiếp tục", r.id) : action("pause", "Tạm dừng", r.id)) : ""}${!["draining", "stopping"].includes(r.state) ? action("stop", "Dừng sau nick này", r.id) : ""}${s.admin && r.state !== "stopping" ? action("force", "Force Stop", r.id, "danger") : ""}</div>` : "") : ""}</div></div>`;
+const flag = (text, glyph, tone = "muted") => `<span class="flag ${tone}">${icon(glyph)}${esc(text)}</span>`;
+const yesNo = (v) => (v ? "Bật" : "Tắt");
+const toggleFlag = (v) => flag(yesNo(v), v ? "check" : "minus", v ? "good" : "muted");
+const nodeTitle = (c) => (c.maintenance ? "Bảo trì" : c.online ? "Online" : "Ngoại tuyến");
+const nodeStatus = (c) =>
+  flag(
+    nodeTitle(c),
+    c.maintenance ? "settings" : c.online ? "check" : "alert",
+    c.maintenance ? "warm" : c.online ? "good" : "bad",
+  );
+const typeTitle = (c) => (c.priority ? "Ưu tiên" : "Thường");
+const accessTitle = (c) => (c.vip ? "VIP" : "Chung");
+const proxyNames = (c) => c.proxies.map((p) => p.name);
+const nodeFilters = () => [
+  filter("status", "Trạng thái", nodeTitle),
+  filter("tier", "Phân loại", typeTitle),
+  filter("access", "Quyền sử dụng", accessTitle),
+  filter("proxy", "Proxy Tailscale", proxyNames),
+  filter("health", "Tình trạng proxy", (c) => c.proxies.map((p) => (p.online ? "Online" : "Ngoại tuyến"))),
+];
+const proxyList = (c) =>
+  `<div class="multi">${c.proxies.map((p) => flag(p.name + (p.online ? "" : " · Ngoại tuyến"), p.online ? "share" : "alert", p.online ? "good" : "warm")).join("") || "—"}</div>`;
+const dateLabel = (t) => new Date(t).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+const modeLabel = (x) => (x.kind === "auto" ? "Tự động" : "Thủ công");
+function logRows(r) {
+  const byTask = new Map(r.tasks.map((t) => [t.id, t.account]));
+  const emails = new Map(s.accounts.map((a) => [a.id, a.email]));
+  return (
+    s.logs
+      .map(
+        (l) =>
+          `<div><time>${clock(l.t)}</time><span>${esc(emails.get(byTask.get(l.task)) || "Đã chuyển hoặc xóa")}</span> ${esc(l.message)}</div>`,
+      )
+      .join("") || "Chưa có log cho lượt này."
+  );
 }
+function runs() {
+  const r = s.runs.find((x) => x.id === s.selected);
+  const active = r && ["waiting", "running", "paused", "draining", "stopping"].includes(r.state);
+  const emails = new Map(s.accounts.map((a) => [a.id, a.email]));
+  const who = (t) => emails.get(t?.account) || "Đã chuyển hoặc xóa";
+  const states = filter("state", "Trạng thái", (x) => stateTitle(x.state));
+  const history = table({
+    id: "runs",
+    label: "Các lượt chạy",
+    placeholder: "Tìm lượt chạy, tài khoản…",
+    rows: s.runs,
+    empty: "Bạn chưa có lượt chạy nào.",
+    filters: [
+      states,
+      filter("kind", "Cách chạy", modeLabel),
+      filter("day", "Ngày chạy", (x) => x.day),
+      ...(s.admin ? [filter("user", "Người chạy", (x) => username(x.uid))] : []),
+    ],
+    columns: [
+      [
+        "Bắt đầu",
+        (x) => x.created,
+        (x) =>
+          action("view", clock(x.created), x.id, "link") +
+          `<small>${esc(dateLabel(x.created))}</small><small>${modeLabel(x)}</small>`,
+      ],
+      [
+        "Người chạy",
+        (x) => username(x.uid),
+        (x) =>
+          `${user(x.uid)}<small>${x.tasks.filter((t) => t.state === "completed").length}/${x.tasks.length} hoàn tất</small>`,
+      ],
+      ["Trạng thái", (x) => stateTitle(x.state), (x) => status(x.state)],
+    ],
+    selected: (x) => x.id === r?.id,
+    extra: (x) =>
+      [x.day, dateLabel(x.created), clock(x.created), modeLabel(x), ...x.tasks.map(who)].join(" "),
+  });
+  let detail = "";
+  if (r) {
+    const tasks = table({
+      id: "tasks",
+      label: "Tài khoản trong lượt chạy",
+      rows: r.tasks,
+      placeholder: "Tìm tài khoản, máy chủ…",
+      filters: [
+        states,
+        filter("cluster", "Cluster", (t) => machine(t.cluster)),
+        ...bounds("điểm", (t) => t.gained),
+      ],
+      columns: [
+        ["Tài khoản", who],
+        ["Cluster", (t) => machine(t.cluster)],
+        ["Trạng thái", (t) => stateTitle(t.state), (t) => status(t.state)],
+        ["Điểm nhận", (t) => t.gained, (t) => fmt(t.gained)],
+      ],
+    });
+    const controls = active
+      ? `<div class="row">${s.admin && ["waiting", "running", "paused"].includes(r.state) ? (r.state === "paused" ? action("resume", "Tiếp tục", r.id) : action("pause", "Tạm dừng", r.id)) : ""}${!["draining", "stopping"].includes(r.state) ? action("stop", "Dừng sau nick này", r.id) : ""}${s.admin && r.state !== "stopping" ? action("force", "Force Stop", r.id, "danger") : ""}</div>`
+      : "";
+    detail = panel(
+      `${user(r.uid)} · ${clock(r.created)}`,
+      tasks +
+        `<div class="tools row spread"><h3>${icon("journal")} Nhật ký</h3>${status(r.state)}</div><div class="logs">${logRows(r)}</div>`,
+      controls,
+      "activity",
+    );
+  }
+  return `<h1>${s.admin ? "Điều phối lượt chạy" : "Lịch sử chạy"}</h1><p>Giờ Việt Nam · Cập nhật tự động</p><div class="split">${panel("Các lượt chạy", history, "", "clock")}<div>${detail}</div></div>`;
+}
+const searchRange = (p) => [p.min, p.max];
+const accountRange = (p) => [p.delayMin ?? p.delay, p.delayMax ?? p.delay];
+const duration = (range) => range.join("–") + " giây";
 function settings() {
+  const usage = (p) => own().filter((a) => a.proxy === p.id).length;
   return (
     `<h1>Thiết lập chạy</h1>` +
     panel(
       "Cấu hình",
-      table(
-        ["Tên", "Desktop", "Mobile", "Giữa các tìm kiếm", "Giữa hai tài khoản", ""],
-        s.profiles.map((p) => [
-          esc(p.name),
-          p.desktop ? "Bật" : "Tắt",
-          p.mobile ? "Bật" : "Tắt",
-          p.min + "–" + p.max + " giây",
-          (p.delayMin ?? p.delay) + "–" + (p.delayMax ?? p.delay) + " giây",
-          action("profile", "Sửa", p.id, "link"),
-        ]),
-      ),
+      table({
+        id: "profiles",
+        label: "Cấu hình",
+        rows: s.profiles,
+        placeholder: "Tìm cấu hình…",
+        filters: [
+          filter("desktop", "Desktop", (p) => yesNo(p.desktop)),
+          filter("mobile", "Mobile", (p) => yesNo(p.mobile)),
+          filter("daily", "Daily set", (p) => yesNo(p.daily)),
+        ],
+        columns: [
+          ["Tên", (p) => p.name],
+          ["Desktop", (p) => yesNo(p.desktop), (p) => toggleFlag(p.desktop)],
+          ["Mobile", (p) => yesNo(p.mobile), (p) => toggleFlag(p.mobile)],
+          ["Daily set", (p) => yesNo(p.daily), (p) => toggleFlag(p.daily)],
+          ["Giữa các tìm kiếm", searchRange, (p) => duration(searchRange(p))],
+          ["Giữa hai tài khoản", accountRange, (p) => duration(accountRange(p))],
+          ["", null, (p) => action("profile", "Sửa", p.id, "link")],
+        ],
+      }),
       action("profile", "Thêm cấu hình"),
+      "settings",
     ) +
     panel(
       "Proxy cá nhân",
-      table(
-        ["Tên", ""],
-        s.proxies.map((p) => [esc(p.name), action("del-proxy", "Xóa", p.id, "link")]),
-      ),
+      table({
+        id: "personal",
+        label: "Proxy cá nhân",
+        rows: s.proxies,
+        placeholder: "Tìm proxy…",
+        filters: [filter("usage", "Sử dụng", (p) => (usage(p) ? "Đã gán" : "Chưa gán"))],
+        columns: [
+          ["Tên", (p) => p.name],
+          ["Tài khoản sử dụng", usage],
+          ["", null, (p) => action("del-proxy", "Xóa", p.id, "link")],
+        ],
+      }),
       action("proxy", "Thêm proxy"),
+      "share",
     ) +
     panel(
       "Máy chủ và proxy đã cấp",
-      table(
-        ["Máy chủ", "Trạng thái", "Proxy Tailscale", "IP trực tiếp"],
-        s.clusters.map((c) => [
-          esc(c.name) + (c.vip ? " · VIP" : ""),
-          nodeStatus(c),
-          c.proxies.map((p) => esc(p.name) + (p.online ? "" : " (ngoại tuyến)")).join(", ") || "—",
-          c.direct ? "Cho phép" : "Không",
-        ]),
-      ),
+      table({
+        id: "machines",
+        label: "Máy chủ và proxy",
+        rows: s.clusters,
+        placeholder: "Tìm máy chủ, proxy…",
+        filters: [
+          ...nodeFilters(),
+          filter("direct", "IP trực tiếp", (c) => (c.direct ? "Cho phép" : "Không")),
+        ],
+        columns: [
+          [
+            "Máy chủ",
+            (c) => c.name,
+            (c) => esc(c.name) + (c.vip ? `<small>${flag("VIP", "crown", "warm")}</small>` : ""),
+          ],
+          ["Trạng thái", nodeTitle, nodeStatus],
+          ["Proxy Tailscale", proxyNames, proxyList],
+          [
+            "IP trực tiếp",
+            (c) => (c.direct ? "Cho phép" : "Không"),
+            (c) => (c.direct ? flag("Cho phép", "check", "good") : flag("Không", "minus")),
+          ],
+        ],
+      }),
+      "",
+      "clusters",
     ) +
     panel(
       "Telegram",
       `<div class="pad"><p>${s.telegram ? "Đang gửi kết quả sau mỗi tài khoản." : "Nhận kết quả từng tài khoản qua bot Telegram của bạn."}</p><details><summary>Cách lấy Bot Token và Chat ID</summary><p>Trong Telegram, mở @BotFather, gửi /newbot và làm theo hướng dẫn. Lưu token ở nơi riêng tư. Mở bot vừa tạo và bấm Start.</p><p>Gọi getUpdates của bot trên máy cá nhân và tìm message.chat.id trong tin nhắn bạn vừa gửi. Không chia sẻ phản hồi, URL chứa token hoặc ảnh chụp token.</p><code>curl -s "https://api.telegram.org/bot$BOT_TOKEN/getUpdates"</code></details></div>`,
       `<div class="row">${s.telegram ? action("test", "Gửi thử") : ""}${action("telegram", "Cấu hình Telegram")}</div>`,
+      "send",
     )
   );
 }
-const nodeStatus = (c) =>
-  c.maintenance
-    ? "Bảo trì"
-    : c.online
-      ? '<span class="good">Online</span>'
-      : '<span class="bad">Ngoại tuyến</span>';
+
 function admin() {
+  const users = table({
+    id: "users",
+    label: "Duyệt và cấp quyền",
+    rows: s.users.filter((u) => u.id !== "admin"),
+    placeholder: "Tìm người dùng…",
+    filters: [
+      filter("status", "Trạng thái", (u) => stateTitle(u.status)),
+      filter("vip", "Cluster VIP", (u) => (u.vip.length ? "Đã cấp" : "Chưa cấp")),
+      filter("direct", "IP trực tiếp", (u) => (u.direct.length ? "Đã cấp" : "Chưa cấp")),
+      filter("grant", "Proxy Tailscale", (u) => (u.grants.length ? "Đã cấp" : "Chưa cấp")),
+    ],
+    columns: [
+      ["Authentik", (u) => u.username],
+      ["Trạng thái", (u) => stateTitle(u.status), (u) => status(u.status)],
+      ["Lượt tay / ngày", (u) => u.manual],
+      ["Tài khoản", (u) => u.accounts],
+      ["Worker", (u) => u.workers],
+      ["Proxy Tailscale", (u) => u.grants.length],
+      ["", null, (u) => action("policy", "Phân quyền", u.id)],
+    ],
+    empty: "Chưa có người dùng đăng nhập lần đầu.",
+  });
+  const nodes = table({
+    id: "clusters",
+    label: "Cluster",
+    rows: s.clusters,
+    placeholder: "Tìm cluster, proxy…",
+    filters: [...nodeFilters(), filter("capacity", "Worker", (c) => (c.free > 0 ? "Còn chỗ" : "Hết chỗ"))],
+    columns: [
+      ["Tên", (c) => c.name],
+      [
+        "Phân loại",
+        (c) => [typeTitle(c), accessTitle(c)],
+        (c) =>
+          `<div class="multi">${flag(typeTitle(c), c.priority ? "star" : "clusters", c.priority ? "warm" : "muted")}${flag(accessTitle(c), c.vip ? "crown" : "users", c.vip ? "warm" : "muted")}</div>`,
+      ],
+      ["Trạng thái", nodeTitle, nodeStatus],
+      [
+        "Worker trống",
+        (c) => [c.free, c.slots],
+        (c) => flag(`${c.free}/${c.slots}`, "activity", c.free ? "good" : "muted"),
+      ],
+      ["Proxy Tailscale", proxyNames, proxyList],
+      ["", null, (c) => action("cluster", "Sửa", c.id)],
+    ],
+  });
+  const audit = table({
+    id: "audit",
+    label: "Nhật ký quản trị",
+    rows: s.audit,
+    placeholder: "Tìm người, thao tác, đối tượng…",
+    filters: [
+      filter("actor", "Người thực hiện", (a) => a.actor),
+      filter("action", "Thao tác", (a) => a.action),
+      filter("day", "Ngày", (a) => dateLabel(a.t)),
+    ],
+    extra: (a) => dateLabel(a.t) + " " + clock(a.t),
+    columns: [
+      ["Thời gian", (a) => a.t, (a) => `${clock(a.t)}<small>${dateLabel(a.t)}</small>`],
+      ["Người thực hiện", (a) => a.actor],
+      ["Thao tác", (a) => a.action],
+      ["Đối tượng", (a) => a.target],
+    ],
+  });
   return (
     `<div class="row spread"><h1>Quản trị</h1>${action("maintenance", s.maintenance ? "Kết thúc bảo trì" : "Bật bảo trì")}</div>` +
-    panel(
-      "Duyệt và cấp quyền",
-      table(
-        ["Authentik", "Trạng thái", "Lượt tay / ngày", "Tài khoản", "Worker", "Proxy Tailscale", ""],
-        s.users
-          .filter((u) => u.id !== "admin")
-          .map((u) => [
-            esc(u.username),
-            status(u.status),
-            u.manual,
-            u.accounts,
-            u.workers,
-            u.grants.length,
-            action("policy", "Phân quyền", u.id),
-          ]),
-        "Chưa có người dùng đăng nhập lần đầu.",
-      ),
-    ) +
-    panel(
-      "Cluster",
-      table(
-        ["Tên", "Phân loại", "Trạng thái", "Worker trống", "Proxy Tailscale", ""],
-        s.clusters.map((c) => [
-          esc(c.name),
-          [c.priority ? "Ưu tiên" : "Thường", c.vip ? "VIP" : "Chung"].join(" · "),
-          nodeStatus(c),
-          c.free + "/" + c.slots,
-          c.proxies.map((x) => esc(x.name) + (x.online ? "" : " (ngoại tuyến)")).join(", ") || "—",
-          action("cluster", "Sửa", c.id),
-        ]),
-      ),
-      action("cluster", "Thêm cluster"),
-    ) +
-    panel(
-      "Nhật ký quản trị",
-      table(
-        ["Thời gian", "Người thực hiện", "Thao tác", "Đối tượng"],
-        s.audit.map((a) => [
-          esc(new Date(a.t).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })),
-          esc(a.actor),
-          esc(a.action),
-          esc(a.target),
-        ]),
-      ),
-    )
+    panel("Duyệt và cấp quyền", users, "", "shield") +
+    panel("Cluster", nodes, action("cluster", "Thêm cluster"), "clusters") +
+    panel("Nhật ký quản trị", audit, "", "journal")
   );
 }
+
 function render() {
   if (s.accounts) for (const i of chosen) if (!own().some((x) => x.id === i)) chosen.delete(i);
   const page = $("#page");
   page.setAttribute("aria-busy", "false");
   if (s.policy.status !== "active") {
+    grids.clear();
+    shown = [];
+    chosen.clear();
     $("#nav").innerHTML = "";
     page.innerHTML = `<h1>${status(s.policy.status)}</h1><p>Liên hệ quản trị viên để kích hoạt quyền sử dụng Rewards Central.</p>`;
     return;
@@ -420,13 +707,15 @@ function render() {
       )
       .join("") + (s.admin ? `<a href="/">${icon("home")}Tổng quan</a>` : "");
   const focused = document.activeElement;
-  const selector = focused?.matches("[data-day],[data-account],[data-do]")
-    ? Object.entries(focused.dataset)
-        .map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`)
-        .join("")
-    : focused?.id === "group"
-      ? "#group"
-      : null;
+  const caret = focused?.type === "search" ? [focused.selectionStart, focused.selectionEnd] : null;
+  const selector =
+    focused?.id && focused.closest("[data-grid]")
+      ? "#" + CSS.escape(focused.id)
+      : focused?.matches("[data-day],[data-account],[data-do]")
+        ? Object.entries(focused.dataset)
+            .map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`)
+            .join("")
+        : null;
   const old = $(".logs"),
     bottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 40,
     top = old?.scrollTop;
@@ -435,7 +724,11 @@ function render() {
     (s.maintenance ? '<div class="note">Đang bảo trì. Các Run hiện tại được phép hoàn tất.</div>' : "") +
     views[tab][1]();
   syncSelection();
-  if (selector && !$("#modal").open) page.querySelector(selector)?.focus({ preventScroll: true });
+  if (selector && !$("#modal").open) {
+    const element = page.querySelector(selector);
+    element?.focus({ preventScroll: true });
+    if (caret) element?.setSelectionRange(...caret);
+  }
   if ($(".logs")) $(".logs").scrollTop = bottom ? $(".logs").scrollHeight : top;
   document.querySelectorAll(".scroll").forEach((x, i) => {
     if (scroll[i]) x.scrollTo(...scroll[i]);
@@ -675,15 +968,27 @@ async function load(force = false) {
     if (v !== version) return;
     connection(true);
     if (next.policy.status !== "active" && $("#modal").open) $("#modal").close();
-    // A log frame shouldn't rebuild the chart or take focus away from account controls.
+    // Keep table controls mounted during log-only refreshes.
     const visible = (snapshot) => {
-      if (!snapshot || tab !== "accounts") return snapshot;
+      if (!snapshot) return snapshot;
+      if (tab === "runs") return { ...snapshot, logs: undefined };
+      if (tab === "admin") return { ...snapshot, logs: undefined, runs: undefined, selected: undefined };
       const { logs, runs, selected, audit, ...fields } = snapshot;
       return fields;
     };
     const changed = JSON.stringify(visible(next)) !== JSON.stringify(visible(s));
+    const logsChanged = tab === "runs" && JSON.stringify(s?.logs) !== JSON.stringify(next.logs);
     s = next;
     if (force || changed) render();
+    else if (logsChanged) {
+      const pane = $(".logs"),
+        run = s.runs.find((r) => r.id === s.selected);
+      if (pane && run) {
+        const bottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40;
+        pane.innerHTML = logRows(run);
+        if (bottom) pane.scrollTop = pane.scrollHeight;
+      }
+    }
   } catch (e) {
     connection(false);
     if (!s) $("#error").textContent = e.message;
@@ -704,7 +1009,8 @@ async function submit(b) {
     }
     if (b.action === "bulk") {
       chosen.clear();
-      if (group && Object.hasOwn(b, "group")) group = b.group;
+      const filters = grids.state("accounts");
+      if (filters.group && Object.hasOwn(b, "group")) filters.group = b.group;
       $("#feedback").textContent = `Đã cập nhật ${response.updated} tài khoản.`;
     }
     if (b.action === "delete") chosen.delete(b.id);
@@ -775,12 +1081,6 @@ document.addEventListener("change", (e) => {
     input.required = change;
     if (change) input.focus();
   }
-  if (el.id === "group") {
-    $("#feedback").textContent = "";
-    group = el.value;
-    chosen.clear();
-    render();
-  }
 });
 document.addEventListener("click", (e) => {
   updateChart(e.target.closest(".column"));
@@ -803,10 +1103,7 @@ document.addEventListener("click", (e) => {
   }
   if (k === "all" || k === "none") {
     chosen.clear();
-    if (k === "all")
-      own()
-        .filter((a) => !group || a.grp === group)
-        .forEach((a) => chosen.add(a.id));
+    if (k === "all") shown.filter((a) => a.uid === s.policy.uid).forEach((a) => chosen.add(a.id));
     render();
     return;
   }

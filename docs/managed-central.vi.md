@@ -18,7 +18,9 @@ Cluster gửi báo cáo khoảng 500 ms một lần. Giao diện nhận thông b
 
 ## Tài khoản và cấu hình Run
 
-- **Điểm đã nhận** mở ở 7 ngày với tất cả tài khoản bạn được xem. Chọn 30 ngày hoặc lọc nhóm để đổi phạm vi. Mỗi ngày tính từ 0 giờ Việt Nam theo nhóm hiện tại của tài khoản. Dấu gạch ngang cho biết ngày chưa có dữ liệu. Chạm vào cột hoặc dùng phím mũi tên để đọc số điểm.
+- **Điểm đã nhận** mặc định hiển thị 7 ngày. Chọn 30 ngày hoặc lọc nhóm để đổi phạm vi. Admin mặc định thấy **Tất cả các nhóm** và **Admin sở hữu**. Chọn **Tất cả tài khoản** để xem mọi chủ sở hữu. Biểu đồ tính điểm từ 0 giờ Việt Nam mỗi ngày cho các tài khoản đang hiển thị. Dấu gạch ngang cho biết ngày chưa có dữ liệu. Chạm vào cột hoặc dùng phím mũi tên để đọc số điểm.
+- Tìm theo một hoặc nhiều từ, có dấu hoặc không dấu. Dùng **Bộ lọc** để kết hợp nhiều điều kiện. Bấm tiêu đề cột để đảo thứ tự tăng hoặc giảm, hoặc chọn **Sắp xếp** trên điện thoại. Nút mũi tên vòng tròn đặt lại riêng bảng đó. Bộ lọc được giữ khi dữ liệu cập nhật và khi chuyển thẻ trong trang. Tải lại trang để trở về mặc định. Tìm kiếm trong lịch sử áp dụng cho các bản ghi đã tải.
+- Khi lọc danh sách, những tài khoản bị ẩn được bỏ chọn. Admin chỉ có thể chọn hàng loạt tài khoản mình sở hữu.
 - Đánh dấu các tài khoản của bạn rồi chọn **Sửa hàng loạt**. Có thể đổi nhóm, bỏ nhóm hoặc gán cùng một proxy đã được cấp quyền. Trường nào muốn giữ thì để nguyên. Nếu có tài khoản đang chạy, đang chờ hoặc thiếu quyền, toàn bộ thao tác bị hủy.
 - Vào **Thiết lập → Thêm cấu hình → Giữa hai tài khoản** để nhập khoảng chờ từ 0 đến 3.600 giây. Cấu hình mới gợi ý 60–180 giây. Central chọn thời gian chờ sau mỗi tài khoản. Nhập hai giá trị bằng nhau để chờ cố định. Cấu hình cũ giữ nguyên số giây đã lưu. Nếu chọn **Mặc định**, thời gian chờ do cluster cung cấp. Lượt đang chạy giữ cấu hình lúc bắt đầu.
 - Nút mặt trời hoặc mặt trăng ở đầu trang chuyển giao diện sáng và tối. Lần đầu mở trang dùng giao diện hệ thống. Trình duyệt lưu lựa chọn của bạn.

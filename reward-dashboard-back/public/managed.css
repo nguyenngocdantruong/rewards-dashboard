@@ -1100,3 +1100,289 @@ button.column {
     max-width: 65%;
   }
 }
+
+/* Table controls share the same layout in narrow run panels and on phones. */
+.data-grid {
+  container-type: inline-size;
+}
+.findbar,
+.summary,
+.findbox,
+.flag,
+.owner-line,
+h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.findbar {
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--edge);
+}
+.findbar select,
+.findbar button,
+.findbar input {
+  min-height: 38px;
+  font-size: 14px;
+}
+.findbar select {
+  padding-block: 6px;
+  max-width: 24%;
+  min-width: 0;
+}
+.findbar [aria-expanded="true"],
+.findbar button:has(.filter-total:not([hidden])) {
+  color: var(--blue);
+  background: var(--selected);
+}
+.filter-total {
+  min-width: 18px;
+  font-size: 12px;
+}
+.findbox {
+  flex: 1 1 170px;
+  min-width: 0;
+  position: relative;
+  max-width: 380px;
+}
+.findbox .ui-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.findbox input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px 6px 36px;
+}
+.findbox input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.findbar .summary {
+  margin-left: auto;
+  gap: 4px;
+}
+.summary button.link {
+  width: 36px;
+}
+.summary button.link:hover {
+  background: var(--selected);
+}
+.filter-fields {
+  background: var(--log-pane);
+  border-bottom: 1px solid var(--edge);
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(188px, 100%), 1fr));
+}
+.filter-fields label {
+  min-width: 0;
+}
+.filter-fields select,
+.filter-fields input {
+  min-width: 0;
+  padding: 7px 8px;
+  background: var(--pane);
+}
+.mobile-order {
+  display: none;
+}
+.data-grid th {
+  background: var(--log-pane);
+  padding-block: 4px;
+}
+.data-grid th button {
+  border: none;
+  background: none;
+  color: inherit;
+  padding: 6px 0;
+  font-size: 12px;
+  gap: 5px;
+  min-height: 32px;
+}
+.data-grid th button .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.data-grid th button:hover,
+.data-grid th:is([aria-sort="ascending"], [aria-sort="descending"]),
+.live,
+h3 .ui-icon {
+  color: var(--blue);
+}
+.data-grid th:is([aria-sort="ascending"], [aria-sort="descending"]) {
+  background: var(--selected);
+}
+.data-grid th button:focus-visible {
+  outline-offset: 0;
+}
+.data-grid .picked {
+  background: var(--selected);
+}
+.multi {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+}
+.multi .flag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 120px;
+  max-width: 320px;
+}
+.flag {
+  display: inline-flex;
+  gap: 6px;
+  vertical-align: middle;
+}
+.flag .ui-icon,
+.owner-line .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+.owner-line {
+  gap: 5px;
+}
+.network small {
+  margin-top: 1px;
+}
+.roster .group-tools button {
+  min-height: 36px;
+}
+.roster .group-tools {
+  flex-wrap: wrap;
+}
+.roster .selection {
+  flex: initial;
+}
+.data-grid .tools {
+  padding-block: 10px;
+}
+.data-grid td small {
+  display: block;
+}
+.data-grid td small.owner-line {
+  display: flex;
+}
+.data-grid td .network,
+.data-grid td .machine {
+  align-items: baseline;
+}
+.data-grid td .network svg,
+.data-grid td .machine svg {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.panel:has([data-grid="clusters"]) h2 svg,
+.panel:has([data-grid="machines"]) h2 svg {
+  color: var(--good);
+}
+.panel:has([data-grid="audit"]) h2 svg,
+.panel:has([data-grid="runs"]) h2 svg {
+  color: var(--accent);
+}
+[data-grid="runs"] td,
+[data-grid="runs"] th {
+  padding-inline: 9px;
+}
+[data-grid="runs"] td {
+  font-size: 13px;
+}
+[data-grid="runs"] td button {
+  padding-inline: 0;
+}
+@container (max-width:760px) {
+  .findbar {
+    padding: 10px;
+    gap: 8px;
+  }
+  .findbox {
+    max-width: none;
+  }
+  .findbar select {
+    max-width: 100%;
+  }
+  .roster .findbox {
+    flex-basis: 100%;
+  }
+  .roster .findbar > select {
+    flex: 1 1 28%;
+    max-width: 55%;
+  }
+  .filter-fields {
+    padding: 12px;
+  }
+}
+@container (max-width:530px) {
+  .findbar .findbox {
+    flex: 1 1 100%;
+  }
+  .findbar button,
+  .findbar select {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  .findbar .summary button {
+    padding: 5px;
+    min-width: 30px;
+  }
+  .findbar input {
+    font-size: 16px;
+  }
+  .findbar .mobile-order {
+    display: block;
+    flex: 1 1 30%;
+    max-width: 55%;
+  }
+  .roster .findbar > select:not(.mobile-order) {
+    flex: 1 1 44%;
+    max-width: 100%;
+  }
+  .filter-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .filter-fields input,
+  .filter-fields select {
+    font-size: 14px;
+  }
+  .filter-fields label {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .filter-fields label > * {
+    width: 100%;
+  }
+}
+@media (max-width: 780px) {
+  .roster .tools .selection {
+    flex: 1 0 100%;
+  }
+  .roster .mobile-order {
+    display: block;
+  }
+  .roster .group-tools button {
+    padding-inline: 9px;
+  }
+  .roster .tools > div.group-tools {
+    flex-basis: auto;
+  }
+  .roster .tools {
+    gap: 8px;
+  }
+  .roster .findbar > select {
+    min-width: 0;
+  }
+  .roster .group-tools {
+    justify-content: space-between;
+  }
+  .roster .group-tools button {
+    min-height: 36px;
+  }
+}

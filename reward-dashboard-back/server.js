@@ -808,7 +808,7 @@ async function handleRequest(req, res) {
       "Content-Security-Policy":"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"});
     return res.end(fs.readFileSync(path.join(PUBLIC_DIR,"managed.html")));
   }
-  if (!isAdmin&&!["/managed.js","/managed.css","/icons.js","/favicon.svg"].includes(pathname))
+  if (!isAdmin&&!["/managed.js","/managed-tables.js","/managed.css","/icons.js","/favicon.svg"].includes(pathname))
     return json(res,403,{error:"Admin access required."});
   if(pathname==="/login"){res.writeHead(302,{Location:"/"});return res.end();}
   if(pathname.startsWith("/api/users")&&req.method!=="GET"||pathname==="/api/account/password")
