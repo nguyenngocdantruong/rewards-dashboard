@@ -72,8 +72,25 @@ function personal(b) {
 function profile(b) {
   const min = integer(b.min, 1, 3600),
     max = integer(b.max, min, 3600);
-  const delay = integer(b.delay, 0, 3600);
-  return { name: field(b.name), min, max, delay, desktop: !!b.desktop, mobile: !!b.mobile, daily: !!b.daily };
+  const legacy = !Object.hasOwn(b, "delayMin") && !Object.hasOwn(b, "delayMax");
+  const delayMin = integer(legacy ? b.delay : b.delayMin, 0, 3600);
+  const delayMax = integer(legacy ? b.delay : b.delayMax, 0, 3600);
+  check(delayMax >= delayMin, "Thời gian chờ tối đa giữa hai tài khoản phải bằng hoặc lớn hơn tối thiểu.");
+  return {
+    name: field(b.name),
+    min,
+    max,
+    delayMin,
+    delayMax,
+    desktop: !!b.desktop,
+    mobile: !!b.mobile,
+    daily: !!b.daily,
+  };
+}
+// A Run freezes its profile at launch. Old snapshots store a single delay.
+function accountDelay(config, fallback) {
+  if (config.delayMin == null) return config.delay ?? integer(fallback ?? 0, 0, 3600);
+  return crypto.randomInt(config.delayMin, config.delayMax + 1);
 }
 function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetch }) {
   check(key.length === 32, "Invalid vault key");
@@ -472,7 +489,7 @@ function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetc
     }
     put(
       "UPDATE mc_runs SET ready=? WHERE id=?",
-      now() + (JSON.parse(r.config).delay ?? integer(b.delay ?? 0, 0, 3600)) * 1000,
+      now() + accountDelay(JSON.parse(r.config), b.delay) * 1000,
       r.id,
     );
     finish(r);
@@ -566,13 +583,19 @@ function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetc
           view.id,
         ).reverse()
       : [];
-    const daily = all(
-      "SELECT substr(datetime(p.t/1000,'unixepoch','+7 hours'),1,10) day,sum(p.gained) gained FROM mc_points p JOIN mc_accounts a ON a.id=p.account WHERE t>=?" +
+    // Use current membership and full calendar days in ICT, including today.
+    const midnight = Date.parse(base.day + "T00:00:00+07:00");
+    const groupDaily = all(
+      "SELECT a.grp, date(p.t/1000,'unixepoch','+7 hours') day, sum(p.gained) gained FROM mc_points p JOIN mc_accounts a ON a.id=p.account WHERE p.t>=? AND p.t<?" +
         (admin ? "" : " AND a.uid=?") +
-        " GROUP BY day ORDER BY day DESC",
-      now() - 30 * day,
+        " GROUP BY day,a.grp ORDER BY day DESC",
+      midnight - 29 * day,
+      midnight + day,
       ...args,
     );
+    const totals = new Map();
+    for (const row of groupDaily) totals.set(row.day, (totals.get(row.day) || 0) + row.gained);
+    const daily = Array.from(totals, ([day, gained]) => ({ day, gained }));
     const stats = all(
       "SELECT a.id,SUM(p.gained) gained FROM mc_points p JOIN mc_accounts a ON a.id=p.account WHERE t>=?" +
         (admin ? "" : " AND a.uid=?") +
@@ -583,6 +606,7 @@ function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetc
     return {
       ...base,
       daily,
+      groupDaily,
       clusters: cs,
       accounts,
       runs,
@@ -603,6 +627,45 @@ function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetc
           }
         : {}),
     };
+  }
+  function checkProxy(owner, ownerPolicy, proxy) {
+    check(
+      get("SELECT 1 FROM mc_proxies WHERE uid=? AND id=?", owner, proxy) ||
+        clusters().some(
+          (c) =>
+            access(ownerPolicy, { proxy }, c) &&
+            (proxy === "direct" || c.proxies.some((x) => x.id === proxy)),
+        ),
+      "Chưa được cấp quyền dùng proxy hoặc IP này",
+      403,
+    );
+  }
+  function editBatch(uid, policy, b) {
+    const ids = list(b.accounts);
+    const setGroup = Object.hasOwn(b, "group"),
+      setProxy = Object.hasOwn(b, "proxy");
+    check(ids.length && (setGroup || setProxy), "Chọn ít nhất một tài khoản và một thay đổi.");
+    const group = setGroup && b.group !== "" ? field(b.group) : "";
+    const proxy = setProxy ? field(b.proxy, 160) : null;
+    if (setProxy) checkProxy(uid, policy, proxy);
+    // action() wraps the entire batch in one transaction. Never rewrite login fields
+    // when the user is only changing a label.
+    for (const id of ids) {
+      const a = account(id);
+      check(a?.uid === uid, "Chỉ được sửa hàng loạt tài khoản của bạn.", 403);
+      check(
+        !get("SELECT 1 FROM mc_tasks WHERE account=? AND state IN ('assigned','waiting','running')", id),
+        "Có tài khoản đang chạy hoặc chờ chạy. Bỏ chọn tài khoản đó rồi thử lại.",
+        409,
+      );
+      if (setProxy && a.proxy !== proxy) {
+        const secret = open(id, a.secret);
+        delete secret.PROXY_HTTP;
+        put("UPDATE mc_accounts SET proxy=?,secret=? WHERE id=?", proxy, seal(id, secret), id);
+      }
+      if (setGroup) put("UPDATE mc_accounts SET grp=? WHERE id=?", group, id);
+    }
+    return { updated: ids.length };
   }
   function write(uid, b, actor = uid) {
     const admin = uid === "admin",
@@ -653,6 +716,7 @@ function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetc
       audit(actor, action, r.id);
       return;
     }
+    if (action === "bulk") return editBatch(uid, p, b);
     if (action === "account") {
       const a = b.id ? account(b.id) : null;
       check(!b.id || (a && (a.uid === uid || admin)), "Không có quyền", 403);
@@ -686,16 +750,7 @@ function createManaged({ db, key, now = Date.now, notify = () => {}, send = fetc
       const proxy = field(b.proxy, 160);
       if (a && proxy !== a.proxy) delete secret.PROXY_HTTP;
       if (a?.uid && a.uid !== uid) check(proxy === a.proxy, "Chỉ chủ tài khoản có thể đổi proxy", 403);
-      check(
-        get("SELECT 1 FROM mc_proxies WHERE uid=? AND id=?", owner, proxy) ||
-          clusters().some(
-            (c) =>
-              access(ownerPolicy, { proxy }, c) &&
-              (proxy === "direct" || c.proxies.some((x) => x.id === proxy)),
-          ),
-        "Chưa được cấp quyền dùng proxy hoặc IP này",
-        403,
-      );
+      checkProxy(owner, ownerPolicy, proxy);
       put(
         "INSERT INTO mc_accounts(id,uid,email,secret,proxy,grp) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET secret=excluded.secret,proxy=excluded.proxy,grp=excluded.grp",
         i,

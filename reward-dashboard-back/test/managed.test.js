@@ -229,3 +229,92 @@ test("each account completion notifies only its owner's chat once, with no secre
   assert.ok(!JSON.stringify(m.state("a")).includes(token));
   assert.doesNotMatch(JSON.stringify(calls), /not-exposed|one@example/);
 });
+
+test("batch group and proxy changes preserve untouched fields, permission and queue checks are atomic", (t) => {
+  const { m, db, add, user, root, grant, poll, agent } = setup(t);
+  const accounts = [add("mai"), add("linh")];
+  const original = db.prepare("SELECT secret FROM mc_accounts WHERE id=?").get(accounts[0]).secret;
+  const proxy = user({ action: "proxy", name: "Office", host: "1.2.3.4", port: 8080 }).id;
+  const bulk = (change) => user({ action: "bulk", accounts, ...change });
+  assert.throws(() => bulk({}));
+  assert.deepEqual(bulk({ group: "Hà Nội" }), { updated: 2 });
+  assert.deepEqual(db.prepare("SELECT secret FROM mc_accounts WHERE id=?").get(accounts[0]).secret, original);
+  const other = root({ action: "account", email: "admin@example.org", password: "private", proxy: "direct" });
+  assert.throws(() => bulk({ accounts: [...accounts, other.id], group: "Other", proxy }), {
+    statusCode: 403,
+  });
+  assert.ok(m.state("a").accounts.every((x) => x.proxy === "direct" && x.grp === "Hà Nội"));
+  bulk({ proxy });
+  assert.ok(m.state("a").accounts.every((x) => x.proxy === proxy && x.grp === "Hà Nội"));
+  grant({ direct: [] });
+  assert.throws(() => bulk({ proxy: "direct", group: "X" }), { statusCode: 403 });
+  user({ action: "start", accounts: [accounts[1]] });
+  assert.throws(() => bulk({ group: "Y" }), { statusCode: 409 });
+  assert.ok(m.state("a").accounts.every((x) => x.grp === "Hà Nội"));
+  bulk({ accounts: [accounts[0]], group: "" });
+  assert.equal(m.state("a").accounts.find((x) => x.id === accounts[0]).grp, "");
+  const { job } = poll();
+  const assigned = agent("claim", { id: job.id });
+  assert.equal(assigned.account.PASSWORD, "not-exposed");
+  assert.equal(assigned.account.PROXY_PORT, "8080");
+});
+
+test("chart data uses exactly 30 ICT dates, current groups and the viewer's accounts", (t) => {
+  const { m, db, user, root, add } = setup(t);
+  const x = add("one"),
+    y = add("two");
+  const other = root({
+    action: "account",
+    email: "other@example.org",
+    password: "private",
+    proxy: "direct",
+  }).id;
+  user({ action: "bulk", accounts: [x], group: "One" });
+  const insert = db.prepare("INSERT INTO mc_points VALUES(?,?,?,?)");
+  const start = Date.parse("2026-11-16T00:00:00+07:00");
+  insert.run(x, start - 1, 1, 999);
+  insert.run(x, start, 10, 5);
+  const today = Date.parse("2026-12-15T00:00:00+07:00");
+  insert.run(x, today, 18, 8);
+  insert.run(y, today, 20, 12);
+  insert.run(other, today, 100, 100);
+  const view = m.state("a");
+  assert.deepEqual(view.daily, [
+    { day: "2026-12-15", gained: 20 },
+    { day: "2026-11-16", gained: 5 },
+  ]);
+  assert.equal(view.groupDaily.find((g) => g.day === view.day && g.grp === "One").gained, 8);
+  assert.equal(m.state("admin").daily[0].gained, 120);
+});
+
+test("delay between accounts is sampled from the frozen profile, old and equal delays remain exact", (t) => {
+  const { user, db, add, finish, poll, advance } = setup(t);
+  const base = { action: "profile", name: "Morning", min: 20, max: 45, daily: true };
+  assert.throws(() => user({ ...base, delayMin: 5, delayMax: 2 }));
+  assert.throws(() => user({ ...base, delayMin: 0, delayMax: 3601 }));
+  assert.throws(() => user({ ...base, delayMin: 5 }));
+  const accounts = [add("a1"), add("b1")];
+  for (const [limits, lo, hi] of [
+    [{ delayMin: 3, delayMax: 7 }, 3, 7],
+    [{ delayMin: 4, delayMax: 4 }, 4, 4],
+    [{ delay: 60 }, 60, 60],
+  ]) {
+    const { id } = user({ ...base, ...limits });
+    if (limits.delay)
+      db.prepare("UPDATE mc_profiles SET config=? WHERE id=?").run(
+        JSON.stringify({ ...base, ...limits }),
+        id,
+      );
+    const run = user({ action: "start", accounts, profile: id });
+    user({ ...base, id, delayMin: 0, delayMax: 0 });
+    finish("completed", { delay: 180 });
+    const wait = db
+      .prepare("SELECT ready-(SELECT min(ended) FROM mc_tasks WHERE run=?) ms FROM mc_runs WHERE id=?")
+      .get(run.id, run.id).ms;
+    assert.ok(wait >= lo * 1000 && wait <= hi * 1000);
+    advance(wait - 1);
+    assert.equal(poll().job, null);
+    advance(1);
+    finish();
+  }
+});

@@ -25,6 +25,8 @@ const calcRateBuckets = new Map();
 const usedChallengeNonces = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(path.join(DATA_DIR, "aggregator.sqlite"));
+// Absorb brief external writes without stalling a full refresh interval.
+db.exec("PRAGMA busy_timeout=250");
 const createUsersStore = require("./lib/users-store");
 const usersStore = createUsersStore(db, { adminUsername: USER, adminPassword: PASS, legacyIngestToken: TOKEN });
 
@@ -564,7 +566,17 @@ function receiveClusterHeartbeat(ownerUserId, body, receivedAt) {
   return { status: 200, body: { ok: true, clusterId, lastSeenAt: receivedAt, approvalRequired: row.status === "pending" } };
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((error) => {
+    if (res.headersSent) return res.destroy();
+    if (error.code === "ERR_SQLITE_ERROR" && error.errcode === 5) {
+      return json(res, 503, { error: "Dữ liệu đang bận. Vui lòng thử lại." });
+    }
+    console.error("Central request failed", error.code || error.name);
+    return json(res, 500, { error: "Không thể xử lý yêu cầu." });
+  });
+});
+async function handleRequest(req, res) {
   const url = new URL(req.url, "http://localhost");
   const { pathname } = url;
   if (pathname === "/api/health" && req.method === "GET") return json(res, 200, { ok: true });
@@ -796,7 +808,7 @@ const server = http.createServer(async (req, res) => {
       "Content-Security-Policy":"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"});
     return res.end(fs.readFileSync(path.join(PUBLIC_DIR,"managed.html")));
   }
-  if (!isAdmin&&!["/managed.js","/managed.css","/favicon.svg"].includes(pathname))
+  if (!isAdmin&&!["/managed.js","/managed.css","/icons.js","/favicon.svg"].includes(pathname))
     return json(res,403,{error:"Admin access required."});
   if(pathname==="/login"){res.writeHead(302,{Location:"/"});return res.end();}
   if(pathname.startsWith("/api/users")&&req.method!=="GET"||pathname==="/api/account/password")
@@ -1272,8 +1284,8 @@ const server = http.createServer(async (req, res) => {
     const type = file.endsWith(".css") ? "text/css; charset=utf-8" : file.endsWith(".js") ? "text/javascript; charset=utf-8" : file.endsWith(".svg") ? "image/svg+xml" : "text/html; charset=utf-8";
     res.writeHead(200, { ...securityHeaders(), "Content-Type": type, "Cache-Control": "no-store" }); res.end(content);
   });
-});
-server.listen(PORT, "0.0.0.0", () => console.log(`reward-dashboard-back listening on :${PORT}`));
+}
+server.listen(PORT, "0.0.0.0", () => console.log(`reward-dashboard-back listening on :${server.address().port}`));
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
   clusterCommands.closeAllWaiters();
   for (const set of sseClients.values()) {

@@ -8,5 +8,5 @@
   1. Check cluster/account health and next scheduled reward redemption (`#home`, `#accounts`).
   2. Plan/record reward redemptions and optimize wishlist purchases per reward group (`#rewards`, `#settings`).
 - **Accepted exceptions:**
-  - `color-scheme: dark` only on Central console (intentional dark-first operations console; light mode not requested).
+  - The legacy admin overview uses dark mode. The managed console at `/runs` follows the system theme on first visit and remembers a manual light or dark choice.
   - Semantic status dots (`.dot`, `.online-badge::before`, `.status::before`, `.cal-dot`) paired with visible text labels or distinct shapes.

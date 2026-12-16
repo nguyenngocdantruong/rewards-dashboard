@@ -12,9 +12,16 @@ Mặc định mỗi user có 20 nick, 5 proxy cá nhân, 1 Run và 1 worker đ�
 
 Một Run dùng chung một cấu hình, xử lý lần lượt từng nick. Bật tối đa một lịch hằng ngày, không có lịch riêng theo nhóm. Nếu đang hết slot Run, lịch sẽ chờ đến khi có slot trong ngày. Các nick đã hoàn tất trong ngày, kể cả 0 điểm, được bỏ qua. Lỗi, partial và bị hủy vẫn đủ điều kiện. Không tự chạy lại lịch đã kích hoạt. Khi một nick có phiên nhưng máy cũ offline, nick đó chờ, nick khác đủ điều kiện vẫn chạy được. Chuyển cluster bằng tay cần xác nhận. Một lần chạy trực tiếp bằng CLI bên ngoài dashboard không tự phát sinh bản ghi.
 
-Trong Runs, chọn giờ bắt đầu để xem log từng Run. Admin có thể tạm dừng sau nick hiện tại, tiếp tục, dừng sau nick này hoặc Force Stop. Khi bị thu hồi quyền đang dùng hoặc bị khóa, các nick chờ bị hủy. Force Stop gửi lệnh ngắt worker đang chạy. Nếu cluster mất mạng, trạng thái vẫn là đang buộc dừng đến khi agent kết nối và xác nhận. Chế độ bảo trì toàn hệ thống chặn Run mới và cho phép các Run hiện có hoàn tất. Bảo trì một cluster chặn cấp nick mới cho riêng cluster đó.
+Trong **Lượt chạy**, chọn giờ bắt đầu để xem log từng Run. Admin có thể tạm dừng sau nick hiện tại, tiếp tục, dừng sau nick này hoặc Force Stop. Khi bị thu hồi quyền đang dùng hoặc bị khóa, các nick chờ bị hủy. Force Stop gửi lệnh ngắt worker đang chạy. Nếu cluster mất mạng, trạng thái vẫn là đang buộc dừng đến khi agent kết nối và xác nhận. Chế độ bảo trì toàn hệ thống chặn Run mới và cho phép các Run hiện có hoàn tất. Bảo trì một cluster chặn cấp nick mới cho riêng cluster đó.
 
 Cluster gửi báo cáo khoảng 500 ms một lần. Giao diện nhận thông báo thay đổi qua SSE và đồng bộ lại mỗi giây. Khi mạng chậm hoặc đứt kết nối, có thể trễ hơn. Lưu tối đa 24 giờ log, 90 ngày Run và nhật ký quản trị, 365 ngày tác vụ. Giữ lịch sử điểm lâu dài. Màn hình hiển thị 80 Run đã kết thúc gần nhất, mọi Run đang hoạt động và 250 dòng cuối của Run được chọn.
+
+## Tài khoản và cấu hình Run
+
+- **Điểm đã nhận** mở ở 7 ngày với tất cả tài khoản bạn được xem. Chọn 30 ngày hoặc lọc nhóm để đổi phạm vi. Mỗi ngày tính từ 0 giờ Việt Nam theo nhóm hiện tại của tài khoản. Dấu gạch ngang cho biết ngày chưa có dữ liệu. Chạm vào cột hoặc dùng phím mũi tên để đọc số điểm.
+- Đánh dấu các tài khoản của bạn rồi chọn **Sửa hàng loạt**. Có thể đổi nhóm, bỏ nhóm hoặc gán cùng một proxy đã được cấp quyền. Trường nào muốn giữ thì để nguyên. Nếu có tài khoản đang chạy, đang chờ hoặc thiếu quyền, toàn bộ thao tác bị hủy.
+- Vào **Thiết lập → Thêm cấu hình → Giữa hai tài khoản** để nhập khoảng chờ từ 0 đến 3.600 giây. Cấu hình mới gợi ý 60–180 giây. Central chọn thời gian chờ sau mỗi tài khoản. Nhập hai giá trị bằng nhau để chờ cố định. Cấu hình cũ giữ nguyên số giây đã lưu. Nếu chọn **Mặc định**, thời gian chờ do cluster cung cấp. Lượt đang chạy giữ cấu hình lúc bắt đầu.
+- Nút mặt trời hoặc mặt trăng ở đầu trang chuyển giao diện sáng và tối. Lần đầu mở trang dùng giao diện hệ thống. Trình duyệt lưu lựa chọn của bạn.
 
 ## Chuẩn bị
 

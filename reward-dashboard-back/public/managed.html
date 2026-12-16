@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/managed.css" />
     <link rel="icon" href="/favicon.svg" />
     <title>Điều phối · Rewards Central</title>
+    <script defer src="/icons.js"></script>
     <script defer src="/managed.js"></script>
   </head>
   <body>
@@ -15,13 +16,17 @@
         <a href="/runs" class="brand"><b>R</b> Rewards Central</a>
         <nav id="nav" aria-label="Điều hướng"></nav>
         <span id="sync" role="status">Đang kết nối</span>
-        <a href="/outpost.goauthentik.io/sign_out">Đăng xuất</a>
+        <button id="theme" type="button" aria-label="Đổi giao diện"></button>
+        <a href="/outpost.goauthentik.io/sign_out" id="logout" aria-label="Đăng xuất" title="Đăng xuất"
+          ><span>Đăng xuất</span></a
+        >
       </div>
     </header>
     <main class="wrap">
+      <div id="feedback" role="status"></div>
       <div id="error" role="alert"></div>
       <div id="page" aria-busy="true">Đang tải dữ liệu…</div>
     </main>
-    <dialog id="modal"><form id="editor"></form></dialog>
+    <dialog id="modal" aria-labelledby="dialogTitle"><form id="editor"></form></dialog>
   </body>
 </html>
