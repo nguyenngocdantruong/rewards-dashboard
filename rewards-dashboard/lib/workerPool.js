@@ -170,6 +170,23 @@ class WorkerPool {
     if (!this.stopped) await this.cleanup(job);
   }
   line(job, line) {
+    // Validation happens before the first account event. Forward only a fixed
+    // diagnostic, never the raw validator output (which may include secrets).
+    if (
+      job.remote?.managed &&
+      job.streamLogs &&
+      /^(?:Error: Config validation failed|\[Config\] still invalid after applying defaults)/.test(line)
+    ) {
+      if (!job.configError) {
+        job.configError = true;
+        job.rows.push({
+          time: Date.now(),
+          level: "error",
+          message: "Bot không thể khởi động vì cấu hình không hợp lệ. Kiểm tra cấu hình trên cluster.",
+        });
+      }
+      return;
+    }
     // SQLite history cursor is shared, so order simultaneous lines monotonically.
     const now = Date.now() * 1000;
     this.lastTs = Math.max(now, this.lastTs + 1);

@@ -246,3 +246,44 @@ test("worker bootstrap runs a stub script with its selected account and isolated
   assert.equal(proc.status, 0, proc.stderr);
   assert.equal(proc.stdout, "stub-ok");
 });
+
+test("managed worker disables cluster webhooks without losing required v4.3.2 fields", async () => {
+  const { agent } = require("../lib/managedAgent");
+  const endpoint = "http://reward-dashboard-back:8084";
+  const webhook = {
+    telegram: { enabled: true, botToken: "private-token", chatId: "private-chat" },
+    ntfy: { enabled: true, url: "private-url", token: "private-ntfy" },
+    discord: { enabled: true, url: "private-discord" },
+  };
+  const cluster = agent({
+    pool: { vault: { read: () => ({ webhook: structuredClone(webhook) }) } },
+    endpoint,
+    token: "ab".repeat(32),
+    request: async () =>
+      Response.json({ account: { EMAIL: "demo@example.org" }, proxy: "direct", profile: {} }),
+  });
+  const { config } = await cluster.authorize({ remote: { endpoint }, emails: ["demo@example.org"] });
+  assert.deepEqual(config.webhook, {
+    webhookLogFilter: {
+      enabled: false,
+      mode: "whitelist",
+      levels: ["warn", "error"],
+      keywords: [],
+      regexPatterns: [],
+    },
+    discord: { enabled: false, url: "" },
+    ntfy: { enabled: false, url: "" },
+    telegram: { enabled: false, botToken: "", chatId: "" },
+  });
+  assert.ok(!JSON.stringify(config).includes("private-"));
+});
+
+test("early config failures produce one safe managed log even without an account event", () => {
+  const job = { remote: { managed: true }, streamLogs: true, rows: [] };
+  WorkerPool.prototype.line(job, "[Config] still invalid after applying defaults: private-value");
+  WorkerPool.prototype.line(job, "Error: Config validation failed");
+  assert.equal(job.rows.length, 1);
+  assert.equal(job.rows[0].level, "error");
+  assert.match(job.rows[0].message, /cấu hình không hợp lệ/);
+  assert.ok(!JSON.stringify(job.rows).includes("private-value"));
+});

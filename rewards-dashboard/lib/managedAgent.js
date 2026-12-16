@@ -137,8 +137,20 @@ function agent({ pool, db, endpoint, token, proxyEndpoint, proxyToken, log, requ
         max = seconds(config.accountDelay?.max);
       job.delay = Math.min(3600, min + Math.floor(Math.random() * Math.max(1, max - min + 1)));
       config.clusters = 1;
-      for (const key of ["discord", "telegram", "ntfy"])
-        if (config.webhook?.[key]) config.webhook[key] = { enabled: false };
+      // Central sends notifications. The v4.3.2 validator requires these strings
+      // even for disabled providers. Never copy the cluster's webhook secrets.
+      config.webhook = {
+        webhookLogFilter: {
+          enabled: false,
+          mode: "whitelist",
+          levels: ["warn", "error"],
+          keywords: [],
+          regexPatterns: [],
+        },
+        discord: { enabled: false, url: "" },
+        ntfy: { enabled: false, url: "" },
+        telegram: { enabled: false, botToken: "", chatId: "" },
+      };
       if (p.name) {
         Object.assign(config.workers, {
           doDailySet: p.daily,
